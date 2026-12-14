@@ -43,7 +43,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core.exceptions import ProductReadError
+from ..core.exceptions import MaapError, ProductReadError
 from ..core.logger import get_logger, log_qgis_info, log_qgis_warning
 from ..core.models import BiomassProduct, WarpConfig, WarpMethod
 from ..maap.auth import AuthValidationResult, MAAPAuthManager
@@ -53,10 +53,24 @@ from ..maap.client import (
     STACItem,
     STACSearchResult,
 )
+from ..maap.streaming import stream_stac_asset
 from ..reader.folder_reader import is_biomass_folder, read_biomass_product
 from ..reader.loader import load_biomass_product
 
 logger = get_logger("ui.dock_widget")
+
+
+def _format_size(num_bytes: int | None) -> str:
+    """Human-readable file size (e.g. '1.2 MB')
+    """
+    if num_bytes is None:
+        return "size unknown"
+    size = float(num_bytes)
+    for unit in ("B", "kB", "MB", "GB"):
+        if size < 1000 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} GB"
 
 
 # how often to check the MAAP access token, and how early to refresh it before expiry
@@ -378,8 +392,16 @@ class BiomassDockWidget(QgsDockWidget):
         layout.addWidget(QLabel("<b>Selected product details:</b>"))
         self.txt_stac_details = QTextEdit()
         self.txt_stac_details.setReadOnly(True)
-        self.txt_stac_details.setMaximumHeight(90)
+        self.txt_stac_details.setMaximumHeight(110)
         layout.addWidget(self.txt_stac_details)
+
+        # raster asset to load (e.g. forest height or quality layer)
+        asset_layout = QHBoxLayout()
+        asset_layout.addWidget(QLabel("Raster:"))
+        self.cmb_stac_asset = QComboBox()
+        self.cmb_stac_asset.setEnabled(False)
+        asset_layout.addWidget(self.cmb_stac_asset, 1)
+        layout.addLayout(asset_layout)
 
         # pagination & load buttons
         action_layout = QHBoxLayout()
@@ -394,9 +416,10 @@ class BiomassDockWidget(QgsDockWidget):
         self.btn_next_page.clicked.connect(self._next_page)
         action_layout.addWidget(self.btn_next_page)
 
-        self.btn_load_stac_layer = QPushButton("Stream to canvas (soon available)")
+        self.btn_load_stac_layer = QPushButton("Load to canvas")
         self.btn_load_stac_layer.setEnabled(False)
         self.btn_load_stac_layer.setStyleSheet("font-weight: bold;")
+        self.btn_load_stac_layer.clicked.connect(self._load_stac_item)
         action_layout.addWidget(self.btn_load_stac_layer)
 
         layout.addLayout(action_layout)
@@ -527,7 +550,7 @@ class BiomassDockWidget(QgsDockWidget):
 
             # reset selection
             self.selected_stac_item = None
-            self.btn_load_stac_layer.setEnabled(False)
+            self._fill_asset_combo(None)
             self.txt_stac_details.clear()
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
@@ -550,7 +573,7 @@ class BiomassDockWidget(QgsDockWidget):
         selected_rows = self.tbl_results.selectionModel().selectedRows()
         if not selected_rows:
             self.selected_stac_item = None
-            self.btn_load_stac_layer.setEnabled(False)
+            self._fill_asset_combo(None)
             self.txt_stac_details.clear()
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
@@ -563,8 +586,7 @@ class BiomassDockWidget(QgsDockWidget):
         item = self.search_results[row]
         self.selected_stac_item = item
 
-        # streaming to canvas is disabled (soon available)
-        self.btn_load_stac_layer.setEnabled(False)
+        self._fill_asset_combo(item)
 
         # show metadata summary
         # TODO: add more useful metadata
@@ -574,10 +596,76 @@ class BiomassDockWidget(QgsDockWidget):
             f"<b>Acquisition:</b> {item.sensing_start}",
             f"<b>Polarisations:</b> {', '.join(item.polarizations)} | <b>Orbit:</b> {item.orbit or 'N/A'}",
         ]
+        rasters = item.raster_assets()
+        if rasters:
+            sizes = ", ".join(f"{a.name} {_format_size(a.file_size)}" for a in rasters)
+            summary.append(f"<b>Rasters:</b> {sizes}")
+        if item.is_streamable:
+            summary.append("<b>Load:</b> stream from MAAP")
+        else:
+            summary.append("<b>Load:</b> <i>download + warp (not available yet)</i>")
         self.txt_stac_details.setHtml("<br>".join(summary))
 
         # draw footprint on QGIS canvas
         self._draw_footprint(item.geometry)
+
+    def _fill_asset_combo(self, item: STACItem | None) -> None:
+        """List the selected item's raster assets (with sizes) in the asset combo
+        """
+        self.cmb_stac_asset.clear()
+        if item is not None:
+            for asset in item.raster_assets():
+                self.cmb_stac_asset.addItem(f"{asset.name} ({_format_size(asset.file_size)})", asset.name)
+        self.cmb_stac_asset.setEnabled(self.cmb_stac_asset.count() > 1)
+        self._update_load_button()
+
+
+    def _update_load_button(self) -> None:
+        """Enable loading only for a streamable item with a raster asset and a saved token
+        """
+        item = self.selected_stac_item
+        has_token = bool(self.auth_manager.get_offline_token())
+        can_load = item is not None and item.is_streamable and self.cmb_stac_asset.count() > 0
+
+        self.btn_load_stac_layer.setEnabled(can_load and has_token)
+        if can_load and not has_token:
+            self.btn_load_stac_layer.setToolTip("Set your MAAP token in the Settings tab first.")
+        elif item is not None and not item.is_streamable:
+            self.btn_load_stac_layer.setToolTip("Loading L1 products (download + warp) is not available yet.")
+        else:
+            self.btn_load_stac_layer.setToolTip("")
+
+
+    def _load_stac_item(self) -> None:
+        """Stream the selected raster asset of the selected MAAP product to the canvas
+        """
+        item = self.selected_stac_item
+        asset_key = self.cmb_stac_asset.currentData()
+        if item is None or not asset_key:
+            return
+
+        self.btn_load_stac_layer.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            # make sure GDAL has a fresh token before opening the remote file
+            self.auth_manager.get_access_token()
+            layer = stream_stac_asset(item, asset_key)
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", f"Loaded {layer.name()}", level=Qgis.MessageLevel.Success, duration=5
+            )
+        except MaapError as err:
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", str(err), level=Qgis.MessageLevel.Warning, duration=10
+            )
+        except Exception as err:
+            logger.exception("Loading %s of %s failed", asset_key, item.id)
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", f"Could not load {asset_key}: {err}", level=Qgis.MessageLevel.Critical, duration=10
+            )
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._update_load_button()
+
 
     def _draw_footprint(self, geometry_dict: dict) -> None:
         """Helper to draw the STAC item footprint on the QGIS canvas
@@ -703,6 +791,7 @@ class BiomassDockWidget(QgsDockWidget):
 
         self.auth_manager.save_offline_token(token)
         self.lbl_auth_status.setText("<b style='color: #2e7d32;'>✓ Token saved.</b>")
+        self._update_load_button()
 
 
     def _clear_token(self):
@@ -712,7 +801,7 @@ class BiomassDockWidget(QgsDockWidget):
         self.auth_manager.clear_token()
         self.edit_token.clear()
         self.lbl_auth_status.setText("<b style='color: gray;'>✓ Token cleared.</b>")
-        return
+        self._update_load_button()
 
 
     def _test_auth(self):
@@ -747,6 +836,7 @@ class BiomassDockWidget(QgsDockWidget):
         finally:
             QApplication.restoreOverrideCursor()
             self.btn_test_auth.setEnabled(True)
+            self._update_load_button()
 
 
     def _refresh_access_token(self) -> None:
