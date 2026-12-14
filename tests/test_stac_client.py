@@ -229,9 +229,9 @@ def _load_item(name: str) -> STACItem:
 class TestRealL2AItems:
     """Asset helpers against real MAAP L2A items saved from the live catalog."""
 
-    def test_l2a_items_are_streamable(self) -> None:
-        assert _load_item("l2a_fh_item.json").is_streamable
-        assert _load_item("l2a_gn_item.json").is_streamable
+    def test_l2a_items_are_geocoded(self) -> None:
+        assert _load_item("l2a_fh_item.json").is_geocoded
+        assert _load_item("l2a_gn_item.json").is_geocoded
 
     def test_fh_raster_assets_primary_first(self) -> None:
         item = _load_item("l2a_fh_item.json")
@@ -255,8 +255,8 @@ class TestRealL2AItems:
         assert not names & {"quicklook_jpg", "thumbnail", "enclosure_fh_ql_png", "enclosure_xml", "enclosure_nc", "product"}
 
 
-class TestStreamability:
-    """is_streamable per collection."""
+class TestGeocoding:
+    """is_geocoded per collection."""
 
     @pytest.mark.parametrize(
         ("collection", "expected"),
@@ -268,9 +268,10 @@ class TestStreamability:
             ("BiomassLevel2b", True),
         ],
     )
-    def test_is_streamable(self, sample_stac_feature: dict[str, Any], collection: str, expected: bool) -> None:
+    def test_only_l2_is_geocoded(
+            self, sample_stac_feature: dict[str, Any], collection: str, expected: bool) -> None:
         item = STACItem.from_geojson_feature({**sample_stac_feature, "collection": collection})
-        assert item.is_streamable is expected
+        assert item.is_geocoded is expected
 
     def test_raster_assets_empty_without_tiffs(self, sample_stac_feature: dict[str, Any]) -> None:
         feature = {**sample_stac_feature, "assets": {"quicklook_jpg": sample_stac_feature["assets"]["quicklook_jpg"]}}

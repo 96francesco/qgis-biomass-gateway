@@ -4,6 +4,7 @@ Unit tests for MAAP streaming (QGIS layer classes are mocked).
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -66,10 +67,11 @@ def test_stream_fh_adds_layer_with_ramp(fh_item: STACItem, layer_cls: MagicMock)
 
 
 def test_stream_quality_uses_grey_stretch(fh_item: STACItem, layer_cls: MagicMock) -> None:
-    layer = stream_stac_asset(fh_item, "enclosure_i_quality_tiff", project=MagicMock())
+    with patch.object(streaming, "apply_gray") as gray:
+        layer = stream_stac_asset(fh_item, "enclosure_i_quality_tiff", project=MagicMock())
 
     layer_cls.ramp.assert_not_called()
-    layer.setDefaultContrastEnhancement.assert_called_once()
+    gray.assert_called_once_with(layer)
 
 
 def test_invalid_layer_raises_and_is_not_added(fh_item: STACItem, layer_cls: MagicMock) -> None:
@@ -94,8 +96,43 @@ def test_non_raster_asset_raises(fh_item: STACItem, layer_cls: MagicMock) -> Non
     layer_cls.assert_not_called()
 
 
-def test_l1_item_is_rejected(sample_stac_feature: dict, layer_cls: MagicMock) -> None:
+@pytest.fixture
+def styling():
+    """Patch the SAR styling helpers used for L1 layers."""
+    with patch.object(streaming, "apply_sar_false_color_styling") as false_color, \
+            patch.object(streaming, "layer_resampling_guard") as guard:
+        yield false_color, guard
+
+
+def test_l1_amplitude_streams_as_false_color(sample_stac_feature: dict, layer_cls: MagicMock, styling) -> None:
+    false_color, guard = styling
+    layer_cls.return_value.bandCount.return_value = 4
     l1b = STACItem.from_geojson_feature(sample_stac_feature)
-    with pytest.raises(MaapError, match="not geocoded"):
-        stream_stac_asset(l1b, "enclosure_tiff", project=MagicMock())
-    layer_cls.assert_not_called()
+
+    layer = stream_stac_asset(l1b, "enclosure_tiff", project=MagicMock())
+
+    guard.assert_called_once_with(layer)
+    false_color.assert_called_once_with(layer, red_band=1, green_band=2, blue_band=4)
+    layer_cls.ramp.assert_not_called()
+
+
+def test_l1_phase_uses_grey_stretch(sample_stac_feature: dict, layer_cls: MagicMock, styling) -> None:
+    false_color, _ = styling
+    feature = {**sample_stac_feature, "collection": "BiomassLevel1a"}
+    feature["assets"] = {"enclosure_i_phase_tiff": {**sample_stac_feature["assets"]["enclosure_tiff"]}}
+    l1a = STACItem.from_geojson_feature(feature)
+
+    with patch.object(streaming, "apply_gray") as gray:
+        layer = stream_stac_asset(l1a, "enclosure_i_phase_tiff", project=MagicMock())
+
+    false_color.assert_not_called()
+    gray.assert_called_once_with(layer, value_range=(-math.pi, math.pi))
+
+
+def test_apply_gray_sets_single_band_renderer() -> None:
+    layer = MagicMock()
+    with patch.object(streaming, "QgsSingleBandGrayRenderer") as renderer_cls:
+        streaming.apply_gray(layer)
+
+    renderer_cls.assert_called_once_with(layer.dataProvider(), 1)
+    layer.setRenderer.assert_called_once_with(renderer_cls.return_value)
