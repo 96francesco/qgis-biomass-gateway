@@ -13,6 +13,7 @@ from qgis.PyQt.QtWidgets import QAction
 from .ui.dock_widget import BiomassDockWidget
 from .processing.provider import BiomassProcessingProvider
 from .core.memory import configure_gdal_cache, safe_close_dataset
+from .maap.auth import configure_gdal_network
 
 
 class BiomassGatewayPlugin:
@@ -34,6 +35,7 @@ class BiomassGatewayPlugin:
         """
         # configure GDAL cache here to cover also headless processing usage of the plugin
         configure_gdal_cache()
+        configure_gdal_network()
 
         registry = QgsApplication.processingRegistry()
         existing = registry.providerById("biomass_gateway")
