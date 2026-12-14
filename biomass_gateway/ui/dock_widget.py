@@ -21,7 +21,7 @@ from qgis.core import (
     QgsProject,
 )
 from qgis.gui import QgsDockWidget, QgsFileWidget, QgsRubberBand
-from qgis.PyQt.QtCore import QDate, Qt
+from qgis.PyQt.QtCore import QDate, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QApplication,
@@ -59,6 +59,11 @@ from ..reader.loader import load_biomass_product
 logger = get_logger("ui.dock_widget")
 
 
+# how often to check the MAAP access token, and how early to refresh it before expiry
+TOKEN_CHECK_INTERVAL_MS = 60_000
+TOKEN_REFRESH_MARGIN_S = 300
+
+
 class BiomassDockWidget(QgsDockWidget):
     """Main dockwidget panel
     """
@@ -81,6 +86,13 @@ class BiomassDockWidget(QgsDockWidget):
 
         # Local product browser state
         self.current_product: BiomassProduct | None = None
+
+        # keep the MAAP access token (and so GDAL auth for streamed layers) fresh:
+        # GDAL reads tiles lazily, so an expired token means blank tiles, not an error
+        self.token_refresh_timer = QTimer(self)
+        self.token_refresh_timer.setInterval(TOKEN_CHECK_INTERVAL_MS)
+        self.token_refresh_timer.timeout.connect(self._refresh_access_token)
+        self.token_refresh_timer.start()
 
         # set visible title, and internal object name, build UI
         self.setWindowTitle("BIOMASS Gateway")
@@ -735,6 +747,18 @@ class BiomassDockWidget(QgsDockWidget):
         finally:
             QApplication.restoreOverrideCursor()
             self.btn_test_auth.setEnabled(True)
+
+
+    def _refresh_access_token(self) -> None:
+        """Refresh the MAAP access token shortly before it expires (timer slot)
+        """
+        if not self.auth_manager.get_offline_token():
+            return
+        try:
+            self.auth_manager.get_access_token(min_validity_s=TOKEN_REFRESH_MARGIN_S)
+        except Exception as err:
+            # network hiccup or revoked token: retry on next tick
+            logger.warning(f"MAAP access token refresh failed: {err}")
 
 
     def closeEvent(self, event) -> None:
