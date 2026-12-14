@@ -11,6 +11,7 @@ from ..core.exceptions import WarpError
 from ..core.logger import get_logger, log_qgis_info, log_qgis_warning
 from ..core.models import BiomassProduct, WarpConfig, WarpMethod
 from ..core.memory import DEFAULT_OVERVIEW_LEVELS, safe_close_dataset
+from .ground_range import parse_ground_range_conversion, resample_grid_to_columns
 
 from xml.sax.saxutils import escape
 import xml.etree.ElementTree as ET
@@ -149,8 +150,22 @@ def build_geolocation_vrt(
                     r_dt = float(r_dt_txt)
                     az_dt = float(az_dt_txt)
 
+                    # slant-range products: image columns are linear in slant-range time
                     pixel_offset = (rg_lut[0] - r_start) / r_dt
                     pixel_step = (rg_lut[1] - rg_lut[0]) / r_dt
+
+                    # ground-range products (L1B DGM): columns are linear in ground range,
+                    # so the grids are resampled onto evenly spaced image columns
+                    conversion = parse_ground_range_conversion(tree.getroot())
+                    if conversion is not None:
+                        lut_columns = conversion.columns_for_slant_times(rg_lut)
+                        x_dataset, y_dataset, pixel_offset, pixel_step = _write_ground_range_grids(
+                            x_dataset, y_dataset, lut_columns, output_vrt_path
+                        )
+                        log_qgis_info(
+                            f"Ground-range product: geolocation grid resampled to image columns "
+                            f"{lut_columns[0]:.1f}..{lut_columns[-1]:.1f}"
+                        )
 
                     # Negative LINE_STEP and reversed offset to counter GDAL's NetCDF bottom-up reading
                     line_offset = az_lut[-1] / az_dt
@@ -193,9 +208,9 @@ def build_geolocation_vrt(
     vrt_content = f"""<VRTDataset rasterXSize="{raster_width}" rasterYSize="{raster_height}">
           <Metadata domain="GEOLOCATION">
             <MDI key="SRS">{srs_wkt}</MDI>
-            <MDI key="X_DATASET">{x_dataset}</MDI>
+            <MDI key="X_DATASET">{escape(x_dataset)}</MDI>
             <MDI key="X_BAND">1</MDI>
-            <MDI key="Y_DATASET">{y_dataset}</MDI>
+            <MDI key="Y_DATASET">{escape(y_dataset)}</MDI>
             <MDI key="Y_BAND">1</MDI>
             <MDI key="PIXEL_OFFSET">{pixel_offset}</MDI>
             <MDI key="LINE_OFFSET">{line_offset}</MDI>
@@ -215,6 +230,42 @@ def build_geolocation_vrt(
     ds = None
 
     return output_vrt_path
+
+
+def _write_ground_range_grids(
+    x_dataset: str,
+    y_dataset: str,
+    lut_columns,
+    output_vrt_path: Path,
+) -> tuple[str, str, float, float]:
+    """Resample the LUT lon/lat grids onto evenly spaced image columns and save them
+    as GeoTIFFs next to the geolocation VRT.
+
+    Rows keep GDAL's reading order of the NetCDF grids, so LINE_OFFSET/LINE_STEP are unchanged.
+
+    Returns:
+        (lon dataset path, lat dataset path, PIXEL_OFFSET, PIXEL_STEP)
+    """
+    paths = []
+    offset = step = 0.0
+    for source, suffix in ((x_dataset, "lon"), (y_dataset, "lat")):
+        src = gdal.Open(source)
+        if src is None:
+            raise WarpError(f"Cannot open geolocation grid {source}")
+        grid = src.ReadAsArray().astype("float64")
+        src = None
+
+        resampled, offset, step = resample_grid_to_columns(grid, lut_columns)
+        out_path = output_vrt_path.with_name(f"{output_vrt_path.stem}_{suffix}.tif")
+        out = gdal.GetDriverByName("GTiff").Create(
+            str(out_path), resampled.shape[1], resampled.shape[0], 1, gdal.GDT_Float64
+        )
+        out.GetRasterBand(1).WriteArray(resampled)
+        out.FlushCache()
+        out = None
+        paths.append(str(out_path.resolve()))
+
+    return paths[0], paths[1], offset, step
 
 
 def get_default_cache_dir() -> Path:
