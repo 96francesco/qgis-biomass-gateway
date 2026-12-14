@@ -17,8 +17,10 @@ from qgis.core import (
     Qgis,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
+    QgsGeometry,
     QgsJsonUtils,
     QgsProject,
+    QgsSettings,
 )
 from qgis.gui import QgsDockWidget, QgsFileWidget, QgsRubberBand
 from qgis.PyQt.QtCore import QDate, Qt, QTimer
@@ -73,6 +75,9 @@ def _format_size(num_bytes: int | None) -> str:
     return f"{size:.1f} GB"
 
 
+# QgsSettings key remembering whether search footprints are drawn on the canvas
+SETTINGS_SHOW_FOOTPRINTS_KEY = "biomass_gateway/show_footprints"
+
 # how often to check the MAAP access token, and how early to refresh it before expiry
 TOKEN_CHECK_INTERVAL_MS = 60_000
 TOKEN_REFRESH_MARGIN_S = 300
@@ -97,6 +102,7 @@ class BiomassDockWidget(QgsDockWidget):
         self.current_start_record: int = 1
         self.next_start_record: int | None = None
         self.footprint_rubber_band: QgsRubberBand | None = None
+        self.results_rubber_band: QgsRubberBand | None = None
 
         # Local product browser state
         self.current_product: BiomassProduct | None = None
@@ -371,6 +377,14 @@ class BiomassDockWidget(QgsDockWidget):
         self.lbl_search_summary.setWordWrap(True)
         layout.addWidget(self.lbl_search_summary)
 
+        # footprints on/off (remembered across sessions)
+        self.chk_show_footprints = QCheckBox("Show footprints on map")
+        self.chk_show_footprints.setChecked(
+            QgsSettings().value(SETTINGS_SHOW_FOOTPRINTS_KEY, True, type=bool)
+        )
+        self.chk_show_footprints.toggled.connect(self._on_show_footprints_toggled)
+        layout.addWidget(self.chk_show_footprints)
+
         # results table
         self.tbl_results = QTableWidget()
         self.tbl_results.setColumnCount(5)
@@ -555,6 +569,9 @@ class BiomassDockWidget(QgsDockWidget):
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
 
+            # outline all products found in this page
+            self._draw_result_footprints(self.search_results)
+
         except Exception as err:
             self.lbl_search_summary.setText(f"<b style='color: #c62828;'>Search failed: {err}</b>")
             QMessageBox.critical(
@@ -600,10 +617,13 @@ class BiomassDockWidget(QgsDockWidget):
         if rasters:
             sizes = ", ".join(f"{a.name} {_format_size(a.file_size)}" for a in rasters)
             summary.append(f"<b>Rasters:</b> {sizes}")
-        if item.is_streamable:
+        if item.is_geocoded:
             summary.append("<b>Load:</b> stream from MAAP")
         else:
-            summary.append("<b>Load:</b> <i>download + warp (not available yet)</i>")
+            summary.append(
+                "<b>Load:</b> stream from MAAP, <i>approximate placement from GCPs "
+                "(download + Warp tool for accurate georeferencing)</i>"
+            )
         self.txt_stac_details.setHtml("<br>".join(summary))
 
         # draw footprint on QGIS canvas
@@ -625,13 +645,11 @@ class BiomassDockWidget(QgsDockWidget):
         """
         item = self.selected_stac_item
         has_token = bool(self.auth_manager.get_offline_token())
-        can_load = item is not None and item.is_streamable and self.cmb_stac_asset.count() > 0
+        can_load = item is not None and self.cmb_stac_asset.count() > 0
 
         self.btn_load_stac_layer.setEnabled(can_load and has_token)
         if can_load and not has_token:
             self.btn_load_stac_layer.setToolTip("Set your MAAP token in the Settings tab first.")
-        elif item is not None and not item.is_streamable:
-            self.btn_load_stac_layer.setToolTip("Loading L1 products (download + warp) is not available yet.")
         else:
             self.btn_load_stac_layer.setToolTip("")
 
@@ -667,35 +685,76 @@ class BiomassDockWidget(QgsDockWidget):
             self._update_load_button()
 
 
-    def _draw_footprint(self, geometry_dict: dict) -> None:
-        """Helper to draw the STAC item footprint on the QGIS canvas
+    def _ensure_rubber_bands(self) -> None:
+        """Create the canvas footprint overlays: one for all search results,
+        one for the selected product (created second, so drawn on top)
         """
-        if not self.footprint_rubber_band:
-            self.footprint_rubber_band = QgsRubberBand(self.iface.mapCanvas(), Qgis.GeometryType.Polygon)
+        canvas = self.iface.mapCanvas()
+        if not self.results_rubber_band:
+            self.results_rubber_band = QgsRubberBand(canvas, Qgis.GeometryType.Polygon)
+            # outline only: show where products are without hiding the map
+            self.results_rubber_band.setColor(QColor(255, 140, 0, 0))
+            self.results_rubber_band.setStrokeColor(QColor(255, 140, 0, 160))
+            self.results_rubber_band.setWidth(1)
 
+        if not self.footprint_rubber_band:
+            self.footprint_rubber_band = QgsRubberBand(canvas, Qgis.GeometryType.Polygon)
             # use orange fill with some transparency & solid orange outline
             self.footprint_rubber_band.setColor(QColor(255, 140, 0, 70))
             self.footprint_rubber_band.setStrokeColor(QColor(255, 140, 0, 230))
             self.footprint_rubber_band.setWidth(2)
 
-        self.footprint_rubber_band.reset()
+        visible = self.chk_show_footprints.isChecked()
+        self.results_rubber_band.setVisible(visible)
+        self.footprint_rubber_band.setVisible(visible)
+
+
+    def _on_show_footprints_toggled(self, checked: bool) -> None:
+        """Show or hide all footprint overlays, and remember the choice
+        """
+        QgsSettings().setValue(SETTINGS_SHOW_FOOTPRINTS_KEY, checked)
+        for band in (self.results_rubber_band, self.footprint_rubber_band):
+            if band:
+                band.setVisible(checked)
+
+
+    def _footprint_in_canvas_crs(self, geometry_dict: dict) -> QgsGeometry | None:
+        """Convert a STAC GeoJSON footprint (EPSG:4326) to a geometry in the canvas CRS
+        """
         if not geometry_dict:
-            return
-
+            return None
         try:
-            geom_json = json.dumps(geometry_dict)
-            geom = QgsJsonUtils.geometryFromGeoJson(geom_json)
-            if geom and not geom.isEmpty():
-                # transform footprint if needed
-                src_crs = QgsCoordinateReferenceSystem("EPSG:4326")
-                dest_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
-                if src_crs != dest_crs:
-                    transform = QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance())
-                    geom.transform(transform)
-
-                self.footprint_rubber_band.setToGeometry(geom, None)
+            geom = QgsJsonUtils.geometryFromGeoJson(json.dumps(geometry_dict))
+            if not geom or geom.isEmpty():
+                return None
+            src_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+            dest_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
+            if src_crs != dest_crs:
+                geom.transform(QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance()))
+            return geom
         except Exception as err:
-            logger.warning(f"Could not render footprint on canvas: {err}")
+            logger.warning(f"Could not convert footprint to canvas CRS: {err}")
+            return None
+
+
+    def _draw_footprint(self, geometry_dict: dict) -> None:
+        """Helper to highlight the selected STAC item footprint on the QGIS canvas
+        """
+        self._ensure_rubber_bands()
+        self.footprint_rubber_band.reset()
+        geom = self._footprint_in_canvas_crs(geometry_dict)
+        if geom is not None:
+            self.footprint_rubber_band.setToGeometry(geom, None)
+
+
+    def _draw_result_footprints(self, items: list[STACItem]) -> None:
+        """Outline the footprints of all products in the current results page
+        """
+        self._ensure_rubber_bands()
+        self.results_rubber_band.reset()
+        geoms = [g for g in (self._footprint_in_canvas_crs(item.geometry) for item in items) if g is not None]
+        if geoms:
+            self.results_rubber_band.setToGeometry(QgsGeometry.collectGeometry(geoms), None)
 
 
     def _create_settings_tab(self) -> QWidget:
@@ -851,10 +910,20 @@ class BiomassDockWidget(QgsDockWidget):
             logger.warning(f"MAAP access token refresh failed: {err}")
 
 
+    def clear_canvas_overlays(self) -> None:
+        """Remove footprint outlines from the map canvas
+        (on close, and on plugin unload, where no close event is sent)
+        """
+        for band in (self.footprint_rubber_band, self.results_rubber_band):
+            if band:
+                band.reset()
+                self.iface.mapCanvas().scene().removeItem(band)
+        self.footprint_rubber_band = None
+        self.results_rubber_band = None
+
+
     def closeEvent(self, event) -> None:
         """Clean up map canvas decorations when panel is closed
         """
-        if self.footprint_rubber_band:
-            self.footprint_rubber_band.reset()
-            self.footprint_rubber_band = None
+        self.clear_canvas_overlays()
         super().closeEvent(event)
