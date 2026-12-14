@@ -1,0 +1,552 @@
+{
+  "stac_version": "1.0.0",
+  "assets": {
+    "enclosure_bio_common_types_xsd": {
+      "file:local_path": "bio-common-types.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-common-types.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-common-types.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-common-types.xsd",
+      "file:size": 37111
+    },
+    "enclosure_overlay_support_xsd": {
+      "file:local_path": "bio-l1-overlay-support.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1-overlay-support.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1-overlay-support.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-l1-overlay-support.xsd",
+      "file:size": 472
+    },
+    "thumbnail": {
+      "roles": [
+        "thumbnail"
+      ],
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/public/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_th_lexicographic.jpg",
+      "type": "image/jpeg",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_th_lexicographic.jpg"
+    },
+    "enclosure_overlay_xsd": {
+      "file:local_path": "bio-l1-overlay.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1-overlay.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1-overlay.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-l1-overlay.xsd",
+      "file:size": 9213
+    },
+    "product": {
+      "file:local_path": "BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT.ZIP",
+      "alternate:name": "HTTPS",
+      "roles": [
+        "data",
+        "metadata",
+        "archive"
+      ],
+      "href": "https://catalog.maap.eo.esa.int/data/zipper/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT",
+      "auth:refs": [
+        "oidc"
+      ],
+      "published": "2026-12-13T20:29:16.577Z",
+      "title": "Zipped product",
+      "type": "application/zip"
+    },
+    "metadata_iso_19139": {
+      "roles": [
+        "metadata"
+      ],
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b/items/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT?httpAccept=application/vnd.iso.19139%2Bxml",
+      "title": "ISO 19139 metadata",
+      "type": "application/vnd.iso.19139+xml"
+    },
+    "enclosure_annot_xml": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_annot.xml",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_annot.xml",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_annot.xml",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_annot.xml",
+      "file:size": 770001
+    },
+    "quicklook_jpg": {
+      "roles": [
+        "overview"
+      ],
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/public/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT.BI.JPG",
+      "type": "image/jpg",
+      "title": "BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT.BI.JPG"
+    },
+    "enclosure_att_xml": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_att.xml",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/navigation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_att.xml",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/navigation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_att.xml",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_att.xml",
+      "file:size": 189123
+    },
+    "enclosure_nc": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_lut.nc",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_lut.nc",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_lut.nc",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "application/x-netcdf",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_lut.nc",
+      "file:size": 51778046
+    },
+    "enclosure_tiff": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_i_abs.tiff",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/measurement/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_i_abs.tiff",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/measurement/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_i_abs.tiff",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "image/tiff",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_i_abs.tiff",
+      "file:size": 127543414
+    },
+    "enclosure_bio_aux_orbit_xsd": {
+      "file:local_path": "bio-aux-orbit.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-aux-orbit.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-aux-orbit.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-aux-orbit.xsd",
+      "file:size": 7182
+    },
+    "enclosure_main_annotation_xsd": {
+      "file:local_path": "bio-l1ab-main-annotation.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1ab-main-annotation.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1ab-main-annotation.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-l1ab-main-annotation.xsd",
+      "file:size": 4880
+    },
+    "enclosure_annotations_xsd": {
+      "file:local_path": "bio-l1-annotations.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1-annotations.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-l1-annotations.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-l1-annotations.xsd",
+      "file:size": 76212
+    },
+    "metadata_ogc_10_157r4": {
+      "roles": [
+        "metadata"
+      ],
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b/items/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT?httpAccept=application/gml%2Bxml&recordSchema=om",
+      "title": "OGC 10-157r4 metadata",
+      "type": "application/gml+xml;profile=\"http://www.opengis.net/spec/EOMPOM/1.1\""
+    },
+    "metadata_ogc_17_003r2": {
+      "roles": [
+        "metadata"
+      ],
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b/items/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT?mode=owc",
+      "title": "OGC 17-003r2 metadata",
+      "type": "application/geo+json;profile=\"http://www.opengis.net/spec/eo-geojson/1.0\""
+    },
+    "enclosure_png": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_ql_lexicographic.png",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/preview/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_ql_lexicographic.png",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/preview/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_ql_lexicographic.png",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "image/png",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_ql_lexicographic.png",
+      "file:size": 12283473
+    },
+    "enclosure_bio_aux_attitude_xsd": {
+      "file:local_path": "bio-aux-attitude.xsd",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-aux-attitude.xsd",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/schema/bio-aux-attitude.xsd",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio-aux-attitude.xsd",
+      "file:size": 7454
+    },
+    "enclosure_kml": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_map.kml",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/preview/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_map.kml",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/preview/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_map.kml",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "application/vnd.google-earth.kml+xml",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_map.kml",
+      "file:size": 2691
+    },
+    "enclosure_orb_xml": {
+      "file:local_path": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_orb.xml",
+      "alternate:name": "HTTPS",
+      "created": "2026-12-14T16:05:17Z",
+      "roles": [
+        "data"
+      ],
+      "alternate": {
+        "s3": {
+          "alternate:name": "S3",
+          "href": "s3://biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/navigation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_orb.xml",
+          "auth:refs": [
+            "s3"
+          ]
+        }
+      },
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/annotation/navigation/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_orb.xml",
+      "auth:refs": [
+        "oidc"
+      ],
+      "type": "text/xml",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_orb.xml",
+      "file:size": 537059
+    }
+  },
+  "bbox": [
+    94.11437,
+    74.59168,
+    100.10717,
+    76.0685
+  ],
+  "geometry": {
+    "coordinates": [
+      [
+        [
+          95.6534194946289,
+          76.06849670410156
+        ],
+        [
+          94.11437225341797,
+          75.63632202148438
+        ],
+        [
+          98.56431579589844,
+          74.59168243408203
+        ],
+        [
+          100.10717010498047,
+          74.99347686767578
+        ],
+        [
+          95.6534194946289,
+          76.06849670410156
+        ]
+      ]
+    ],
+    "type": "Polygon"
+  },
+  "links": [
+    {
+      "rel": "root",
+      "href": "https://catalog.maap.eo.esa.int/catalogue/",
+      "type": "application/json",
+      "title": "MAAP Catalogue"
+    },
+    {
+      "rel": "self",
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b/items/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT",
+      "type": "application/geo+json;profile=\"https://stacspec.org\""
+    },
+    {
+      "rel": "collection",
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b",
+      "type": "application/json",
+      "title": "BiomassLevel1b"
+    },
+    {
+      "rel": "parent",
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b",
+      "type": "application/json",
+      "title": "BiomassLevel1b"
+    },
+    {
+      "rel": "via",
+      "href": "https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel1b/2026/12/13/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT/bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_02_e2evct.xml",
+      "type": "application/gml+xml;profile=\\\"http://www.opengis.net/spec/EOMPOM/1.1\\\"",
+      "title": "bio_s1_dgm__1s_20261213t202851_20261213t202916_t_g01_m06_c07_t013_f069_02_e2evct.xml"
+    },
+    {
+      "rel": "alternate",
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b/items/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT?httpAccept=application/ld%2Bjson;profile=https://schema.org",
+      "type": "application/ld+json;profile=\"https://schema.org\"",
+      "title": "JSON-LD (schema.org) metadata"
+    },
+    {
+      "rel": "alternate",
+      "href": "https://catalog.maap.eo.esa.int/catalogue/collections/BiomassLevel1b/items/BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT?httpAccept=application/ld%2Bjson",
+      "type": "application/ld+json;profile=\"http://data.europa.eu/930/\"",
+      "title": "JSON-LD (GeoDCAT-AP) metadata"
+    },
+    {
+      "rel": "cite-as",
+      "href": "https://doi.org/10.57780/bio-d739338",
+      "type": "text/html",
+      "title": "Landing page"
+    }
+  ],
+  "id": "BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT",
+  "collection": "BiomassLevel1b",
+  "type": "Feature",
+  "stac_extensions": [
+    "https://stac-extensions.github.io/alternate-assets/v1.2.0/schema.json",
+    "https://stac-extensions.github.io/authentication/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/file/v2.1.0/schema.json",
+    "https://stac-extensions.github.io/scientific/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/version/v1.2.0/schema.json",
+    "https://stac-extensions.github.io/projection/v2.0.0/schema.json",
+    "https://stac-extensions.github.io/processing/v1.2.0/schema.json",
+    "https://cs-si.github.io/eopf-stac-extension/v1.2.0/schema.json",
+    "https://eof-eos.io.esa.int/stac-extension/v0.1.0/schema.json",
+    "https://stac-extensions.github.io/sar/v1.3.0/schema.json",
+    "https://stac-extensions.github.io/sat/v1.2.0/schema.json",
+    "https://stac-extensions.github.io/product/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/grid/v1.1.0/schema.json",
+    "https://stac-extensions.github.io/timestamps/v1.1.0/schema.json"
+  ],
+  "properties": {
+    "eofeos:repeat_cycle_id": "7",
+    "start_datetime": "2026-12-13T20:28:51.528Z",
+    "end_datetime": "2026-12-13T20:29:16.577Z",
+    "processing:facility": "Biomass CPF",
+    "product:type": "S1_DGM__1S",
+    "eofeos:global_coverage_id": "1",
+    "sat:anx_datetime": "2026-12-13T20:07:20.867Z",
+    "title": "BIO_S1_DGM__1S_20261213T202851_20261213T202916_T_G01_M06_C07_T013_F069_02_E2EVCT",
+    "platform": "Biomass",
+    "eofeos:major_cycle_id": "6",
+    "datetime": "2026-12-13T20:28:51.528Z",
+    "instruments": [
+      "P-SAR"
+    ],
+    "constellation": "Biomass",
+    "sat:orbit_state": "ascending",
+    "product:status": "archived",
+    "eopf:datatake_id": "71311893",
+    "processing:software": {
+      "Biomass L1 Processor": "4.5.0"
+    },
+    "eopf:instrument_configuration_id": 0,
+    "grid:code": "WRS-13-69",
+    "processing:level": "L1B",
+    "proj:code": "EPSG:4326",
+    "sci:doi": "10.57780/bio-d739338",
+    "created": "2026-12-14T16:07:54.715Z",
+    "published": "2026-12-14T16:07:54.715Z",
+    "version": "02",
+    "sar:observation_direction": "left",
+    "sar:polarizations": [
+      "HH",
+      "HV",
+      "VH",
+      "VV"
+    ],
+    "auth:schemes": {
+      "s3": {
+        "type": "s3"
+      },
+      "oidc": {
+        "openIdConnectUrl": "https://iam.maap.eo.esa.int/realms/esa-maap/.well-known/openid-configuration",
+        "type": "openIdConnect"
+      }
+    },
+    "sar:instrument_mode": "SM",
+    "eofeos:orbit_drift_flag": false,
+    "processing:datetime": "2026-12-14T16:05:17Z",
+    "eofeos:mission_phase": "TOMOGRAPHIC",
+    "updated": "2026-12-14T16:07:59Z",
+    "sat:absolute_orbit": 8705,
+    "product:acquisition_type": "nominal"
+  }
+}
