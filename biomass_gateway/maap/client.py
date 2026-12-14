@@ -77,6 +77,14 @@ class STACAsset:
 
 
 @dataclass(frozen=True)
+class DownloadFile:
+    """One product file to download, and its path relative to the local product folder
+    """
+    asset: STACAsset
+    relative_path: str
+
+
+@dataclass(frozen=True)
 class STACItem:
     id: str
     collection: str
@@ -182,6 +190,28 @@ class STACItem:
         return sorted(rasters, key=sort_key)
 
 
+    def download_plan(self) -> list[DownloadFile]:
+        """Product files to download, each with its path inside the product folder.
+
+        MAAP serves product files under .../<id>/<id>/<sub/path>; keeping <sub/path>
+        locally reproduces the layout read_biomass_product expects (annotation/,
+        measurement/, ...). Assets outside it (zipped product, catalogue metadata,
+        public quicklooks) are not part of the product folder and are skipped.
+        """
+        marker = f"/{self.id}/{self.id}/"
+        plan = []
+        for asset in self.assets.values():
+            path = urllib.parse.unquote(urllib.parse.urlparse(asset.href).path)
+            if marker not in path:
+                continue
+            relative = path.split(marker, 1)[1]
+            if _is_safe_relative_path(relative):
+                plan.append(DownloadFile(asset=asset, relative_path=relative))
+            else:
+                logger.warning("Skipping asset %s with unsafe path %r", asset.name, relative)
+        return sorted(plan, key=lambda f: f.relative_path)
+
+
     @property
     def measurement_tiff_url(self) -> str | None:
         """Resolve primary measurement GeoTIFF URL for GDAL /vsicurl/ streaming.
@@ -202,6 +232,22 @@ class STACItem:
                 return asset.href
 
         return None
+
+def _is_safe_relative_path(relative: str) -> bool:
+    """Reject paths that could escape the product folder (catalogue data is external input)
+    """
+    parts = relative.split("/")
+    return bool(relative) and not relative.startswith("/") and all(
+        part not in ("", ".", "..") and ":" not in part and "\\" not in part for part in parts
+    )
+
+
+def download_size(plan: list[DownloadFile]) -> tuple[int, bool]:
+    """Total bytes of a download plan, and whether every file size is known
+    """
+    sizes = [f.asset.file_size for f in plan]
+    return sum(size or 0 for size in sizes), all(size is not None for size in sizes)
+
 
 @dataclass(frozen=True)
 class STACSearchResult:

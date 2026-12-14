@@ -15,6 +15,7 @@ from pathlib import Path
 
 from qgis.core import (
     Qgis,
+    QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsGeometry,
@@ -36,6 +37,7 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -54,8 +56,11 @@ from ..maap.client import (
     MAAPSTACClient,
     STACItem,
     STACSearchResult,
+    download_size,
 )
+from ..maap.downloader import missing_files
 from ..maap.streaming import stream_stac_asset
+from .download_task import ProductDownloadTask
 from ..reader.folder_reader import is_biomass_folder, read_biomass_product
 from ..reader.loader import load_biomass_product
 
@@ -77,6 +82,17 @@ def _format_size(num_bytes: int | None) -> str:
 
 # QgsSettings key remembering whether search footprints are drawn on the canvas
 SETTINGS_SHOW_FOOTPRINTS_KEY = "biomass_gateway/show_footprints"
+
+# QgsSettings key of the folder MAAP products are downloaded into (one subfolder per product)
+SETTINGS_DOWNLOAD_DIR_KEY = "biomass_gateway/download_dir"
+DEFAULT_DOWNLOAD_DIR = Path.home() / "BIOMASS"
+
+
+def download_root() -> Path:
+    """Folder MAAP products are downloaded into
+    """
+    value = QgsSettings().value(SETTINGS_DOWNLOAD_DIR_KEY, "", type=str)
+    return Path(value) if value else DEFAULT_DOWNLOAD_DIR
 
 # how often to check the MAAP access token, and how early to refresh it before expiry
 TOKEN_CHECK_INTERVAL_MS = 60_000
@@ -103,6 +119,9 @@ class BiomassDockWidget(QgsDockWidget):
         self.next_start_record: int | None = None
         self.footprint_rubber_band: QgsRubberBand | None = None
         self.results_rubber_band: QgsRubberBand | None = None
+
+        # running product download (kept referenced, or Python garbage-collects the task)
+        self.download_task: ProductDownloadTask | None = None
 
         # Local product browser state
         self.current_product: BiomassProduct | None = None
@@ -430,13 +449,39 @@ class BiomassDockWidget(QgsDockWidget):
         self.btn_next_page.clicked.connect(self._next_page)
         action_layout.addWidget(self.btn_next_page)
 
+        layout.addLayout(action_layout)
+
+        # load (stream) & download buttons
+        load_layout = QHBoxLayout()
         self.btn_load_stac_layer = QPushButton("Load to canvas")
         self.btn_load_stac_layer.setEnabled(False)
         self.btn_load_stac_layer.setStyleSheet("font-weight: bold;")
         self.btn_load_stac_layer.clicked.connect(self._load_stac_item)
-        action_layout.addWidget(self.btn_load_stac_layer)
+        load_layout.addWidget(self.btn_load_stac_layer)
 
-        layout.addLayout(action_layout)
+        self.btn_download_stac = QPushButton("Download")
+        self.btn_download_stac.setEnabled(False)
+        self.btn_download_stac.clicked.connect(self._download_stac_item)
+        load_layout.addWidget(self.btn_download_stac)
+        layout.addLayout(load_layout)
+
+        # download progress (hidden when idle)
+        self.download_progress_widget = QWidget()
+        progress_layout = QVBoxLayout(self.download_progress_widget)
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        self.lbl_download_status = QLabel()
+        self.lbl_download_status.setWordWrap(True)
+        progress_layout.addWidget(self.lbl_download_status)
+        bar_layout = QHBoxLayout()
+        self.download_progress_bar = QProgressBar()
+        self.download_progress_bar.setRange(0, 100)
+        bar_layout.addWidget(self.download_progress_bar, 1)
+        self.btn_cancel_download = QPushButton("Cancel")
+        self.btn_cancel_download.clicked.connect(self._cancel_download)
+        bar_layout.addWidget(self.btn_cancel_download)
+        progress_layout.addLayout(bar_layout)
+        self.download_progress_widget.setVisible(False)
+        layout.addWidget(self.download_progress_widget)
 
         return widget
 
@@ -617,6 +662,12 @@ class BiomassDockWidget(QgsDockWidget):
         if rasters:
             sizes = ", ".join(f"{a.name} {_format_size(a.file_size)}" for a in rasters)
             summary.append(f"<b>Rasters:</b> {sizes}")
+        plan = item.download_plan()
+        if plan:
+            total, known = download_size(plan)
+            size_text = _format_size(total) if known else f"at least {_format_size(total)}"
+            status = " — <b style='color: #2e7d32;'>downloaded</b>" if self._is_downloaded(item) else ""
+            summary.append(f"<b>Download:</b> {size_text} ({len(plan)} files){status}")
         if item.is_geocoded:
             summary.append("<b>Load:</b> stream from MAAP")
         else:
@@ -653,6 +704,21 @@ class BiomassDockWidget(QgsDockWidget):
         else:
             self.btn_load_stac_layer.setToolTip("")
 
+        # download: "Open" once the product is complete on disk (no token needed then)
+        downloading = self.download_task is not None
+        has_plan = item is not None and bool(item.download_plan())
+        downloaded = has_plan and self._is_downloaded(item)
+        self.btn_download_stac.setText("Open in Local Product Browser" if downloaded else "Download")
+        self.btn_download_stac.setEnabled(has_plan and not downloading and (downloaded or has_token))
+        if downloading:
+            self.btn_download_stac.setToolTip("A download is already running.")
+        elif has_plan and not downloaded and not has_token:
+            self.btn_download_stac.setToolTip("Set your MAAP token in the Settings tab first.")
+        elif has_plan and not downloaded:
+            self.btn_download_stac.setToolTip(f"Download the product files into {download_root() / item.id}")
+        else:
+            self.btn_download_stac.setToolTip("")
+
 
     def _load_stac_item(self) -> None:
         """Stream the selected raster asset of the selected MAAP product to the canvas
@@ -683,6 +749,134 @@ class BiomassDockWidget(QgsDockWidget):
         finally:
             QApplication.restoreOverrideCursor()
             self._update_load_button()
+
+
+    def _is_downloaded(self, item: STACItem) -> bool:
+        """True if every product file is complete in the download folder
+        """
+        plan = item.download_plan()
+        return bool(plan) and not missing_files(plan, download_root() / item.id)
+
+
+    def _download_stac_item(self) -> None:
+        """Download the selected product in the background (or open it if already downloaded)
+        """
+        item = self.selected_stac_item
+        if item is None or self.download_task is not None:
+            return
+
+        plan = item.download_plan()
+        product_dir = download_root() / item.id
+        missing = missing_files(plan, product_dir)
+        if not missing:
+            self._open_in_local_browser(product_dir)
+            return
+
+        # confirm size and destination before starting
+        total, known = download_size(missing)
+        size_text = _format_size(total) if known else f"at least {_format_size(total)}"
+        resumed = len(plan) - len(missing)
+        resume_note = f"\n{resumed} of {len(plan)} files are already downloaded." if resumed else ""
+        answer = QMessageBox.question(
+            self,
+            "Download BIOMASS product",
+            f"Download {size_text} ({len(missing)} files) of\n{item.id}\n\ninto\n{product_dir}?"
+            f"{resume_note}\n\nThe download runs in the background: you can keep working in QGIS.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            token = self.auth_manager.get_access_token()
+        except Exception as err:
+            token = None
+            logger.warning(f"Could not get a MAAP access token: {err}")
+        if not token:
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", "No valid MAAP token: check it in the Settings tab.",
+                level=Qgis.MessageLevel.Warning, duration=10,
+            )
+            return
+
+        task = ProductDownloadTask(item.id, plan, product_dir, token, on_finished=self._on_download_finished)
+        task.progressChanged.connect(self._on_download_progress)
+        self.download_task = task
+        self.download_progress_bar.setValue(0)
+        self.lbl_download_status.setText(f"Downloading <b>{item.id}</b>…")
+        self.btn_cancel_download.setEnabled(True)
+        self.download_progress_widget.setVisible(True)
+        self._update_load_button()
+        QgsApplication.taskManager().addTask(task)
+
+
+    def _on_download_progress(self, value: float) -> None:
+        """Update the progress bar (GUI thread, from QgsTask.progressChanged)
+        """
+        task = self.download_task
+        if task is None:
+            return
+        self.download_progress_bar.setValue(int(value))
+        progress = task.last_progress
+        if progress is not None:
+            self.lbl_download_status.setText(
+                f"Downloading <b>{task.item_id}</b><br>"
+                f"{_format_size(progress.bytes_done)} of {_format_size(progress.bytes_total)}"
+                f" — file {min(progress.files_done + 1, progress.files_total)} of {progress.files_total}"
+            )
+
+
+    def _cancel_download(self) -> None:
+        """Ask the running download to stop
+        """
+        if self.download_task is not None:
+            self.btn_cancel_download.setEnabled(False)
+            self.lbl_download_status.setText("Canceling…")
+            self.download_task.cancel()
+
+
+    def _on_download_finished(self, task: ProductDownloadTask, ok: bool) -> None:
+        """Report the download outcome (GUI thread)
+        """
+        self.download_task = None
+        self.download_progress_widget.setVisible(False)
+        bar = self.iface.messageBar()
+
+        if ok:
+            message = bar.createMessage("BIOMASS Gateway", f"Downloaded {task.item_id}")
+            btn_open = QPushButton("Open in Local Product Browser")
+            btn_open.clicked.connect(lambda: self._open_in_local_browser(task.product_dir))
+            message.layout().addWidget(btn_open)
+            bar.pushWidget(message, Qgis.MessageLevel.Success, 15)
+        elif task.canceled_by_user:
+            bar.pushMessage(
+                "BIOMASS Gateway",
+                f"Download of {task.item_id} canceled. Completed files are kept: downloading again resumes.",
+                level=Qgis.MessageLevel.Info, duration=8,
+            )
+        else:
+            bar.pushMessage(
+                "BIOMASS Gateway",
+                f"Download of {task.item_id} failed: {task.error}. Downloading again resumes where it stopped.",
+                level=Qgis.MessageLevel.Warning, duration=15,
+            )
+
+        # refresh the selected product's details (e.g. "downloaded") and buttons
+        if self.selected_stac_item is not None:
+            self._on_stac_item_selected()
+        else:
+            self._update_load_button()
+
+
+    def _open_in_local_browser(self, product_dir: Path) -> None:
+        """Show a downloaded product in the Local Product Browser tab
+        """
+        self.tabs.setCurrentIndex(0)
+        self.file_widget.blockSignals(True)
+        self.file_widget.setFilePath(str(product_dir))
+        self.file_widget.blockSignals(False)
+        self._inspect_folder(product_dir)
 
 
     def _ensure_rubber_bands(self) -> None:
@@ -818,10 +1012,30 @@ class BiomassDockWidget(QgsDockWidget):
             )
         layout.addWidget(self.lbl_auth_status)
 
+        # download folder
+        layout.addSpacing(12)
+        layout.addWidget(QLabel("<b>Downloads:</b>"))
+        download_desc = QLabel("MAAP products are downloaded here, one subfolder per product.")
+        download_desc.setWordWrap(True)
+        layout.addWidget(download_desc)
+        self.download_dir_widget = QgsFileWidget()
+        self.download_dir_widget.setStorageMode(QgsFileWidget.StorageMode.GetDirectory)
+        self.download_dir_widget.setFilePath(str(download_root()))
+        self.download_dir_widget.fileChanged.connect(self._on_download_dir_changed)
+        layout.addWidget(self.download_dir_widget)
+
         # move all controls to the top of the tab
         layout.addStretch()
 
         return widget
+
+
+    def _on_download_dir_changed(self, path: str) -> None:
+        """Remember the download folder (empty resets to the default)
+        """
+        QgsSettings().setValue(SETTINGS_DOWNLOAD_DIR_KEY, path.strip())
+        if self.selected_stac_item is not None:
+            self._on_stac_item_selected()
 
 
     def _toggle_token_visibility(self):
@@ -908,6 +1122,17 @@ class BiomassDockWidget(QgsDockWidget):
         except Exception as err:
             # network hiccup or revoked token: retry on next tick
             logger.warning(f"MAAP access token refresh failed: {err}")
+
+
+    def cleanup(self) -> None:
+        """Release canvas overlays and stop a running download (plugin unload)
+        """
+        if self.download_task is not None:
+            # the dock is going away: do not call back into it
+            self.download_task.on_finished = None
+            self.download_task.cancel()
+            self.download_task = None
+        self.clear_canvas_overlays()
 
 
     def clear_canvas_overlays(self) -> None:
