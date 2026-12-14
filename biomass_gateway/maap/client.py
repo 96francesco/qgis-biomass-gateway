@@ -28,6 +28,11 @@ BIOMASS_COLLECTIONS = (
 )
 
 
+# geocoded collections, whose rasters can be streamed to the canvas as they are
+# (L1A/L1B/L1C are in slant or ground range and need the warper)
+STREAMABLE_COLLECTIONS = frozenset({"BiomassLevel2a", "BiomassLevel2b"})
+
+
 # Specification-driven measurement raster keys mapped by BIOMASS collection
 COLLECTION_PRIMARY_MEASUREMENT_KEYS: dict[str, tuple[str, ...]] = {
     "BiomassLevel1a": ("enclosure_i_abs_tiff", "enclosure_i_phase_tiff"),
@@ -60,6 +65,15 @@ class STACAsset:
             title=data.get("title", ""),
             file_size=data.get("file:size"),
         )
+
+    @property
+    def is_geotiff_data(self) -> bool:
+        """True for TIFF rasters with a data role (excludes quicklooks and previews)
+        """
+        is_tiff = "tiff" in self.media_type.lower() or self.href.lower().endswith((".tif", ".tiff"))
+        has_data_role = "data" in self.roles or not self.roles
+        return is_tiff and has_data_role and "overview" not in self.roles
+
 
 @dataclass(frozen=True)
 class STACItem:
@@ -142,6 +156,29 @@ class STACItem:
         """Public browse JPEG overview URL, or None if unavailable."""
         asset = self.assets.get("quicklook_jpg") or self.assets.get("thumbnail")
         return asset.href if asset else None
+
+
+    @property
+    def is_streamable(self) -> bool:
+        """True if the item's rasters are geocoded and can be streamed via /vsicurl/
+        """
+        return self.collection in STREAMABLE_COLLECTIONS
+
+
+    def raster_assets(self) -> list[STACAsset]:
+        """GeoTIFF data assets (e.g. forest height, quality layer), primary measurement first.
+
+        Selected by media type and role rather than by key, since a collection
+        mixes product types with different keys (e.g. L2A FH and GN).
+        """
+        rasters = [asset for asset in self.assets.values() if asset.href and asset.is_geotiff_data]
+        primary = COLLECTION_PRIMARY_MEASUREMENT_KEYS.get(self.collection, ())
+
+        def sort_key(asset: STACAsset) -> tuple[int, str]:
+            rank = primary.index(asset.name) if asset.name in primary else len(primary)
+            return rank, asset.name
+
+        return sorted(rasters, key=sort_key)
 
 
     @property
