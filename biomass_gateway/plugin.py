@@ -72,6 +72,7 @@ class BiomassGatewayPlugin:
             self.action = None
 
         if self.dock_widget:
+            self.dock_widget.clear_canvas_overlays()
             self.iface.removeDockWidget(self.dock_widget)
             self.dock_widget.deleteLater()
             self.dock_widget = None
