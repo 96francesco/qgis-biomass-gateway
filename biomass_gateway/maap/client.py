@@ -28,6 +28,12 @@ BIOMASS_COLLECTIONS = (
 )
 
 
+# geocoded collections (map grid with geotransform). L1A/L1B/L1C rasters are in slant or
+# ground range and carry GCPs instead: they stream too, but are placed approximately
+# (QGIS warps them on the fly from the GCPs); the Warp tool gives accurate placement
+GEOCODED_COLLECTIONS = frozenset({"BiomassLevel2a", "BiomassLevel2b"})
+
+
 # Specification-driven measurement raster keys mapped by BIOMASS collection
 COLLECTION_PRIMARY_MEASUREMENT_KEYS: dict[str, tuple[str, ...]] = {
     "BiomassLevel1a": ("enclosure_i_abs_tiff", "enclosure_i_phase_tiff"),
@@ -60,6 +66,23 @@ class STACAsset:
             title=data.get("title", ""),
             file_size=data.get("file:size"),
         )
+
+    @property
+    def is_geotiff_data(self) -> bool:
+        """True for TIFF rasters with a data role (excludes quicklooks and previews)
+        """
+        is_tiff = "tiff" in self.media_type.lower() or self.href.lower().endswith((".tif", ".tiff"))
+        has_data_role = "data" in self.roles or not self.roles
+        return is_tiff and has_data_role and "overview" not in self.roles
+
+
+@dataclass(frozen=True)
+class DownloadFile:
+    """One product file to download, and its path relative to the local product folder
+    """
+    asset: STACAsset
+    relative_path: str
+
 
 @dataclass(frozen=True)
 class STACItem:
@@ -145,6 +168,51 @@ class STACItem:
 
 
     @property
+    def is_geocoded(self) -> bool:
+        """True if rasters are on a map grid; False if placed from GCPs (L1, approximate)
+        """
+        return self.collection in GEOCODED_COLLECTIONS
+
+
+    def raster_assets(self) -> list[STACAsset]:
+        """GeoTIFF data assets (e.g. forest height, quality layer), primary measurement first.
+
+        Selected by media type and role rather than by key, since a collection
+        mixes product types with different keys (e.g. L2A FH and GN).
+        """
+        rasters = [asset for asset in self.assets.values() if asset.href and asset.is_geotiff_data]
+        primary = COLLECTION_PRIMARY_MEASUREMENT_KEYS.get(self.collection, ())
+
+        def sort_key(asset: STACAsset) -> tuple[int, str]:
+            rank = primary.index(asset.name) if asset.name in primary else len(primary)
+            return rank, asset.name
+
+        return sorted(rasters, key=sort_key)
+
+
+    def download_plan(self) -> list[DownloadFile]:
+        """Product files to download, each with its path inside the product folder.
+
+        MAAP serves product files under .../<id>/<id>/<sub/path>; keeping <sub/path>
+        locally reproduces the layout read_biomass_product expects (annotation/,
+        measurement/, ...). Assets outside it (zipped product, catalogue metadata,
+        public quicklooks) are not part of the product folder and are skipped.
+        """
+        marker = f"/{self.id}/{self.id}/"
+        plan = []
+        for asset in self.assets.values():
+            path = urllib.parse.unquote(urllib.parse.urlparse(asset.href).path)
+            if marker not in path:
+                continue
+            relative = path.split(marker, 1)[1]
+            if _is_safe_relative_path(relative):
+                plan.append(DownloadFile(asset=asset, relative_path=relative))
+            else:
+                logger.warning("Skipping asset %s with unsafe path %r", asset.name, relative)
+        return sorted(plan, key=lambda f: f.relative_path)
+
+
+    @property
     def measurement_tiff_url(self) -> str | None:
         """Resolve primary measurement GeoTIFF URL for GDAL /vsicurl/ streaming.
         Uses deterministic mapping based on BIOMASS mission product specification.
@@ -164,6 +232,22 @@ class STACItem:
                 return asset.href
 
         return None
+
+def _is_safe_relative_path(relative: str) -> bool:
+    """Reject paths that could escape the product folder (catalogue data is external input)
+    """
+    parts = relative.split("/")
+    return bool(relative) and not relative.startswith("/") and all(
+        part not in ("", ".", "..") and ":" not in part and "\\" not in part for part in parts
+    )
+
+
+def download_size(plan: list[DownloadFile]) -> tuple[int, bool]:
+    """Total bytes of a download plan, and whether every file size is known
+    """
+    sizes = [f.asset.file_size for f in plan]
+    return sum(size or 0 for size in sizes), all(size is not None for size in sizes)
+
 
 @dataclass(frozen=True)
 class STACSearchResult:

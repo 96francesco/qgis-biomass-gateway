@@ -15,13 +15,16 @@ from pathlib import Path
 
 from qgis.core import (
     Qgis,
+    QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
+    QgsGeometry,
     QgsJsonUtils,
     QgsProject,
+    QgsSettings,
 )
 from qgis.gui import QgsDockWidget, QgsFileWidget, QgsRubberBand
-from qgis.PyQt.QtCore import QDate, Qt
+from qgis.PyQt.QtCore import QDate, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QApplication,
@@ -34,6 +37,7 @@ from qgis.PyQt.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -43,7 +47,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core.exceptions import ProductReadError
+from ..core.exceptions import MaapError, ProductReadError
 from ..core.logger import get_logger, log_qgis_info, log_qgis_warning
 from ..core.models import BiomassProduct, WarpConfig, WarpMethod
 from ..maap.auth import AuthValidationResult, MAAPAuthManager
@@ -52,11 +56,47 @@ from ..maap.client import (
     MAAPSTACClient,
     STACItem,
     STACSearchResult,
+    download_size,
 )
+from ..maap.downloader import missing_files
+from ..maap.streaming import stream_stac_asset
+from .download_task import ProductDownloadTask
 from ..reader.folder_reader import is_biomass_folder, read_biomass_product
 from ..reader.loader import load_biomass_product
 
 logger = get_logger("ui.dock_widget")
+
+
+def _format_size(num_bytes: int | None) -> str:
+    """Human-readable file size (e.g. '1.2 MB')
+    """
+    if num_bytes is None:
+        return "size unknown"
+    size = float(num_bytes)
+    for unit in ("B", "kB", "MB", "GB"):
+        if size < 1000 or unit == "GB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} GB"
+
+
+# QgsSettings key remembering whether search footprints are drawn on the canvas
+SETTINGS_SHOW_FOOTPRINTS_KEY = "biomass_gateway/show_footprints"
+
+# QgsSettings key of the folder MAAP products are downloaded into (one subfolder per product)
+SETTINGS_DOWNLOAD_DIR_KEY = "biomass_gateway/download_dir"
+DEFAULT_DOWNLOAD_DIR = Path.home() / "BIOMASS"
+
+
+def download_root() -> Path:
+    """Folder MAAP products are downloaded into
+    """
+    value = QgsSettings().value(SETTINGS_DOWNLOAD_DIR_KEY, "", type=str)
+    return Path(value) if value else DEFAULT_DOWNLOAD_DIR
+
+# how often to check the MAAP access token, and how early to refresh it before expiry
+TOKEN_CHECK_INTERVAL_MS = 60_000
+TOKEN_REFRESH_MARGIN_S = 300
 
 
 class BiomassDockWidget(QgsDockWidget):
@@ -78,9 +118,20 @@ class BiomassDockWidget(QgsDockWidget):
         self.current_start_record: int = 1
         self.next_start_record: int | None = None
         self.footprint_rubber_band: QgsRubberBand | None = None
+        self.results_rubber_band: QgsRubberBand | None = None
+
+        # running product download (kept referenced, or Python garbage-collects the task)
+        self.download_task: ProductDownloadTask | None = None
 
         # Local product browser state
         self.current_product: BiomassProduct | None = None
+
+        # keep the MAAP access token (and so GDAL auth for streamed layers) fresh:
+        # GDAL reads tiles lazily, so an expired token means blank tiles, not an error
+        self.token_refresh_timer = QTimer(self)
+        self.token_refresh_timer.setInterval(TOKEN_CHECK_INTERVAL_MS)
+        self.token_refresh_timer.timeout.connect(self._refresh_access_token)
+        self.token_refresh_timer.start()
 
         # set visible title, and internal object name, build UI
         self.setWindowTitle("BIOMASS Gateway")
@@ -345,6 +396,14 @@ class BiomassDockWidget(QgsDockWidget):
         self.lbl_search_summary.setWordWrap(True)
         layout.addWidget(self.lbl_search_summary)
 
+        # footprints on/off (remembered across sessions)
+        self.chk_show_footprints = QCheckBox("Show footprints on map")
+        self.chk_show_footprints.setChecked(
+            QgsSettings().value(SETTINGS_SHOW_FOOTPRINTS_KEY, True, type=bool)
+        )
+        self.chk_show_footprints.toggled.connect(self._on_show_footprints_toggled)
+        layout.addWidget(self.chk_show_footprints)
+
         # results table
         self.tbl_results = QTableWidget()
         self.tbl_results.setColumnCount(5)
@@ -366,8 +425,16 @@ class BiomassDockWidget(QgsDockWidget):
         layout.addWidget(QLabel("<b>Selected product details:</b>"))
         self.txt_stac_details = QTextEdit()
         self.txt_stac_details.setReadOnly(True)
-        self.txt_stac_details.setMaximumHeight(90)
+        self.txt_stac_details.setMaximumHeight(110)
         layout.addWidget(self.txt_stac_details)
+
+        # raster asset to load (e.g. forest height or quality layer)
+        asset_layout = QHBoxLayout()
+        asset_layout.addWidget(QLabel("Raster:"))
+        self.cmb_stac_asset = QComboBox()
+        self.cmb_stac_asset.setEnabled(False)
+        asset_layout.addWidget(self.cmb_stac_asset, 1)
+        layout.addLayout(asset_layout)
 
         # pagination & load buttons
         action_layout = QHBoxLayout()
@@ -382,12 +449,39 @@ class BiomassDockWidget(QgsDockWidget):
         self.btn_next_page.clicked.connect(self._next_page)
         action_layout.addWidget(self.btn_next_page)
 
-        self.btn_load_stac_layer = QPushButton("Stream to canvas (soon available)")
+        layout.addLayout(action_layout)
+
+        # load (stream) & download buttons
+        load_layout = QHBoxLayout()
+        self.btn_load_stac_layer = QPushButton("Load to canvas")
         self.btn_load_stac_layer.setEnabled(False)
         self.btn_load_stac_layer.setStyleSheet("font-weight: bold;")
-        action_layout.addWidget(self.btn_load_stac_layer)
+        self.btn_load_stac_layer.clicked.connect(self._load_stac_item)
+        load_layout.addWidget(self.btn_load_stac_layer)
 
-        layout.addLayout(action_layout)
+        self.btn_download_stac = QPushButton("Download")
+        self.btn_download_stac.setEnabled(False)
+        self.btn_download_stac.clicked.connect(self._download_stac_item)
+        load_layout.addWidget(self.btn_download_stac)
+        layout.addLayout(load_layout)
+
+        # download progress (hidden when idle)
+        self.download_progress_widget = QWidget()
+        progress_layout = QVBoxLayout(self.download_progress_widget)
+        progress_layout.setContentsMargins(0, 0, 0, 0)
+        self.lbl_download_status = QLabel()
+        self.lbl_download_status.setWordWrap(True)
+        progress_layout.addWidget(self.lbl_download_status)
+        bar_layout = QHBoxLayout()
+        self.download_progress_bar = QProgressBar()
+        self.download_progress_bar.setRange(0, 100)
+        bar_layout.addWidget(self.download_progress_bar, 1)
+        self.btn_cancel_download = QPushButton("Cancel")
+        self.btn_cancel_download.clicked.connect(self._cancel_download)
+        bar_layout.addWidget(self.btn_cancel_download)
+        progress_layout.addLayout(bar_layout)
+        self.download_progress_widget.setVisible(False)
+        layout.addWidget(self.download_progress_widget)
 
         return widget
 
@@ -515,10 +609,13 @@ class BiomassDockWidget(QgsDockWidget):
 
             # reset selection
             self.selected_stac_item = None
-            self.btn_load_stac_layer.setEnabled(False)
+            self._fill_asset_combo(None)
             self.txt_stac_details.clear()
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
+
+            # outline all products found in this page
+            self._draw_result_footprints(self.search_results)
 
         except Exception as err:
             self.lbl_search_summary.setText(f"<b style='color: #c62828;'>Search failed: {err}</b>")
@@ -538,7 +635,7 @@ class BiomassDockWidget(QgsDockWidget):
         selected_rows = self.tbl_results.selectionModel().selectedRows()
         if not selected_rows:
             self.selected_stac_item = None
-            self.btn_load_stac_layer.setEnabled(False)
+            self._fill_asset_combo(None)
             self.txt_stac_details.clear()
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
@@ -551,8 +648,7 @@ class BiomassDockWidget(QgsDockWidget):
         item = self.search_results[row]
         self.selected_stac_item = item
 
-        # streaming to canvas is disabled (soon available)
-        self.btn_load_stac_layer.setEnabled(False)
+        self._fill_asset_combo(item)
 
         # show metadata summary
         # TODO: add more useful metadata
@@ -562,40 +658,298 @@ class BiomassDockWidget(QgsDockWidget):
             f"<b>Acquisition:</b> {item.sensing_start}",
             f"<b>Polarisations:</b> {', '.join(item.polarizations)} | <b>Orbit:</b> {item.orbit or 'N/A'}",
         ]
+        rasters = item.raster_assets()
+        if rasters:
+            sizes = ", ".join(f"{a.name} {_format_size(a.file_size)}" for a in rasters)
+            summary.append(f"<b>Rasters:</b> {sizes}")
+        plan = item.download_plan()
+        if plan:
+            total, known = download_size(plan)
+            size_text = _format_size(total) if known else f"at least {_format_size(total)}"
+            status = " — <b style='color: #2e7d32;'>downloaded</b>" if self._is_downloaded(item) else ""
+            summary.append(f"<b>Download:</b> {size_text} ({len(plan)} files){status}")
+        if item.is_geocoded:
+            summary.append("<b>Load:</b> stream from MAAP")
+        else:
+            summary.append(
+                "<b>Load:</b> stream from MAAP, <i>approximate placement from GCPs "
+                "(download + Warp tool for accurate georeferencing)</i>"
+            )
         self.txt_stac_details.setHtml("<br>".join(summary))
 
         # draw footprint on QGIS canvas
         self._draw_footprint(item.geometry)
 
-    def _draw_footprint(self, geometry_dict: dict) -> None:
-        """Helper to draw the STAC item footprint on the QGIS canvas
+    def _fill_asset_combo(self, item: STACItem | None) -> None:
+        """List the selected item's raster assets (with sizes) in the asset combo
         """
-        if not self.footprint_rubber_band:
-            self.footprint_rubber_band = QgsRubberBand(self.iface.mapCanvas(), Qgis.GeometryType.Polygon)
+        self.cmb_stac_asset.clear()
+        if item is not None:
+            for asset in item.raster_assets():
+                self.cmb_stac_asset.addItem(f"{asset.name} ({_format_size(asset.file_size)})", asset.name)
+        self.cmb_stac_asset.setEnabled(self.cmb_stac_asset.count() > 1)
+        self._update_load_button()
 
+
+    def _update_load_button(self) -> None:
+        """Enable loading only for a streamable item with a raster asset and a saved token
+        """
+        item = self.selected_stac_item
+        has_token = bool(self.auth_manager.get_offline_token())
+        can_load = item is not None and self.cmb_stac_asset.count() > 0
+
+        self.btn_load_stac_layer.setEnabled(can_load and has_token)
+        if can_load and not has_token:
+            self.btn_load_stac_layer.setToolTip("Set your MAAP token in the Settings tab first.")
+        else:
+            self.btn_load_stac_layer.setToolTip("")
+
+        # download: "Open" once the product is complete on disk (no token needed then)
+        downloading = self.download_task is not None
+        has_plan = item is not None and bool(item.download_plan())
+        downloaded = has_plan and self._is_downloaded(item)
+        self.btn_download_stac.setText("Open in Local Product Browser" if downloaded else "Download")
+        self.btn_download_stac.setEnabled(has_plan and not downloading and (downloaded or has_token))
+        if downloading:
+            self.btn_download_stac.setToolTip("A download is already running.")
+        elif has_plan and not downloaded and not has_token:
+            self.btn_download_stac.setToolTip("Set your MAAP token in the Settings tab first.")
+        elif has_plan and not downloaded:
+            self.btn_download_stac.setToolTip(f"Download the product files into {download_root() / item.id}")
+        else:
+            self.btn_download_stac.setToolTip("")
+
+
+    def _load_stac_item(self) -> None:
+        """Stream the selected raster asset of the selected MAAP product to the canvas
+        """
+        item = self.selected_stac_item
+        asset_key = self.cmb_stac_asset.currentData()
+        if item is None or not asset_key:
+            return
+
+        self.btn_load_stac_layer.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            # make sure GDAL has a fresh token before opening the remote file
+            self.auth_manager.get_access_token()
+            layer = stream_stac_asset(item, asset_key)
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", f"Loaded {layer.name()}", level=Qgis.MessageLevel.Success, duration=5
+            )
+        except MaapError as err:
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", str(err), level=Qgis.MessageLevel.Warning, duration=10
+            )
+        except Exception as err:
+            logger.exception("Loading %s of %s failed", asset_key, item.id)
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", f"Could not load {asset_key}: {err}", level=Qgis.MessageLevel.Critical, duration=10
+            )
+        finally:
+            QApplication.restoreOverrideCursor()
+            self._update_load_button()
+
+
+    def _is_downloaded(self, item: STACItem) -> bool:
+        """True if every product file is complete in the download folder
+        """
+        plan = item.download_plan()
+        return bool(plan) and not missing_files(plan, download_root() / item.id)
+
+
+    def _download_stac_item(self) -> None:
+        """Download the selected product in the background (or open it if already downloaded)
+        """
+        item = self.selected_stac_item
+        if item is None or self.download_task is not None:
+            return
+
+        plan = item.download_plan()
+        product_dir = download_root() / item.id
+        missing = missing_files(plan, product_dir)
+        if not missing:
+            self._open_in_local_browser(product_dir)
+            return
+
+        # confirm size and destination before starting
+        total, known = download_size(missing)
+        size_text = _format_size(total) if known else f"at least {_format_size(total)}"
+        resumed = len(plan) - len(missing)
+        resume_note = f"\n{resumed} of {len(plan)} files are already downloaded." if resumed else ""
+        answer = QMessageBox.question(
+            self,
+            "Download BIOMASS product",
+            f"Download {size_text} ({len(missing)} files) of\n{item.id}\n\ninto\n{product_dir}?"
+            f"{resume_note}\n\nThe download runs in the background: you can keep working in QGIS.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+            token = self.auth_manager.get_access_token()
+        except Exception as err:
+            token = None
+            logger.warning(f"Could not get a MAAP access token: {err}")
+        if not token:
+            self.iface.messageBar().pushMessage(
+                "BIOMASS Gateway", "No valid MAAP token: check it in the Settings tab.",
+                level=Qgis.MessageLevel.Warning, duration=10,
+            )
+            return
+
+        task = ProductDownloadTask(item.id, plan, product_dir, token, on_finished=self._on_download_finished)
+        task.progressChanged.connect(self._on_download_progress)
+        self.download_task = task
+        self.download_progress_bar.setValue(0)
+        self.lbl_download_status.setText(f"Downloading <b>{item.id}</b>…")
+        self.btn_cancel_download.setEnabled(True)
+        self.download_progress_widget.setVisible(True)
+        self._update_load_button()
+        QgsApplication.taskManager().addTask(task)
+
+
+    def _on_download_progress(self, value: float) -> None:
+        """Update the progress bar (GUI thread, from QgsTask.progressChanged)
+        """
+        task = self.download_task
+        if task is None:
+            return
+        self.download_progress_bar.setValue(int(value))
+        progress = task.last_progress
+        if progress is not None:
+            self.lbl_download_status.setText(
+                f"Downloading <b>{task.item_id}</b><br>"
+                f"{_format_size(progress.bytes_done)} of {_format_size(progress.bytes_total)}"
+                f" — file {min(progress.files_done + 1, progress.files_total)} of {progress.files_total}"
+                + (f"<br><i>{progress.status}</i>" if progress.status else "")
+            )
+
+
+    def _cancel_download(self) -> None:
+        """Ask the running download to stop
+        """
+        if self.download_task is not None:
+            self.btn_cancel_download.setEnabled(False)
+            self.lbl_download_status.setText("Canceling…")
+            self.download_task.cancel()
+
+
+    def _on_download_finished(self, task: ProductDownloadTask, ok: bool) -> None:
+        """Report the download outcome (GUI thread)
+        """
+        self.download_task = None
+        self.download_progress_widget.setVisible(False)
+        bar = self.iface.messageBar()
+
+        if ok:
+            message = bar.createMessage("BIOMASS Gateway", f"Downloaded {task.item_id}")
+            btn_open = QPushButton("Open in Local Product Browser")
+            btn_open.clicked.connect(lambda: self._open_in_local_browser(task.product_dir))
+            message.layout().addWidget(btn_open)
+            bar.pushWidget(message, Qgis.MessageLevel.Success, 15)
+        elif task.canceled_by_user:
+            bar.pushMessage(
+                "BIOMASS Gateway",
+                f"Download of {task.item_id} canceled. Completed files are kept: downloading again resumes.",
+                level=Qgis.MessageLevel.Info, duration=8,
+            )
+        else:
+            bar.pushMessage(
+                "BIOMASS Gateway",
+                f"Download of {task.item_id} failed: {task.error}. Downloading again resumes where it stopped.",
+                level=Qgis.MessageLevel.Warning, duration=15,
+            )
+
+        # refresh the selected product's details (e.g. "downloaded") and buttons
+        if self.selected_stac_item is not None:
+            self._on_stac_item_selected()
+        else:
+            self._update_load_button()
+
+
+    def _open_in_local_browser(self, product_dir: Path) -> None:
+        """Show a downloaded product in the Local Product Browser tab
+        """
+        self.tabs.setCurrentIndex(0)
+        self.file_widget.blockSignals(True)
+        self.file_widget.setFilePath(str(product_dir))
+        self.file_widget.blockSignals(False)
+        self._inspect_folder(product_dir)
+
+
+    def _ensure_rubber_bands(self) -> None:
+        """Create the canvas footprint overlays: one for all search results,
+        one for the selected product (created second, so drawn on top)
+        """
+        canvas = self.iface.mapCanvas()
+        if not self.results_rubber_band:
+            self.results_rubber_band = QgsRubberBand(canvas, Qgis.GeometryType.Polygon)
+            # outline only: show where products are without hiding the map
+            self.results_rubber_band.setColor(QColor(255, 140, 0, 0))
+            self.results_rubber_band.setStrokeColor(QColor(255, 140, 0, 160))
+            self.results_rubber_band.setWidth(1)
+
+        if not self.footprint_rubber_band:
+            self.footprint_rubber_band = QgsRubberBand(canvas, Qgis.GeometryType.Polygon)
             # use orange fill with some transparency & solid orange outline
             self.footprint_rubber_band.setColor(QColor(255, 140, 0, 70))
             self.footprint_rubber_band.setStrokeColor(QColor(255, 140, 0, 230))
             self.footprint_rubber_band.setWidth(2)
 
-        self.footprint_rubber_band.reset()
+        visible = self.chk_show_footprints.isChecked()
+        self.results_rubber_band.setVisible(visible)
+        self.footprint_rubber_band.setVisible(visible)
+
+
+    def _on_show_footprints_toggled(self, checked: bool) -> None:
+        """Show or hide all footprint overlays, and remember the choice
+        """
+        QgsSettings().setValue(SETTINGS_SHOW_FOOTPRINTS_KEY, checked)
+        for band in (self.results_rubber_band, self.footprint_rubber_band):
+            if band:
+                band.setVisible(checked)
+
+
+    def _footprint_in_canvas_crs(self, geometry_dict: dict) -> QgsGeometry | None:
+        """Convert a STAC GeoJSON footprint (EPSG:4326) to a geometry in the canvas CRS
+        """
         if not geometry_dict:
-            return
-
+            return None
         try:
-            geom_json = json.dumps(geometry_dict)
-            geom = QgsJsonUtils.geometryFromGeoJson(geom_json)
-            if geom and not geom.isEmpty():
-                # transform footprint if needed
-                src_crs = QgsCoordinateReferenceSystem("EPSG:4326")
-                dest_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
-                if src_crs != dest_crs:
-                    transform = QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance())
-                    geom.transform(transform)
-
-                self.footprint_rubber_band.setToGeometry(geom, None)
+            geom = QgsJsonUtils.geometryFromGeoJson(json.dumps(geometry_dict))
+            if not geom or geom.isEmpty():
+                return None
+            src_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+            dest_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
+            if src_crs != dest_crs:
+                geom.transform(QgsCoordinateTransform(src_crs, dest_crs, QgsProject.instance()))
+            return geom
         except Exception as err:
-            logger.warning(f"Could not render footprint on canvas: {err}")
+            logger.warning(f"Could not convert footprint to canvas CRS: {err}")
+            return None
+
+
+    def _draw_footprint(self, geometry_dict: dict) -> None:
+        """Helper to highlight the selected STAC item footprint on the QGIS canvas
+        """
+        self._ensure_rubber_bands()
+        self.footprint_rubber_band.reset()
+        geom = self._footprint_in_canvas_crs(geometry_dict)
+        if geom is not None:
+            self.footprint_rubber_band.setToGeometry(geom, None)
+
+
+    def _draw_result_footprints(self, items: list[STACItem]) -> None:
+        """Outline the footprints of all products in the current results page
+        """
+        self._ensure_rubber_bands()
+        self.results_rubber_band.reset()
+        geoms = [g for g in (self._footprint_in_canvas_crs(item.geometry) for item in items) if g is not None]
+        if geoms:
+            self.results_rubber_band.setToGeometry(QgsGeometry.collectGeometry(geoms), None)
 
 
     def _create_settings_tab(self) -> QWidget:
@@ -659,10 +1013,30 @@ class BiomassDockWidget(QgsDockWidget):
             )
         layout.addWidget(self.lbl_auth_status)
 
+        # download folder
+        layout.addSpacing(12)
+        layout.addWidget(QLabel("<b>Downloads:</b>"))
+        download_desc = QLabel("MAAP products are downloaded here, one subfolder per product.")
+        download_desc.setWordWrap(True)
+        layout.addWidget(download_desc)
+        self.download_dir_widget = QgsFileWidget()
+        self.download_dir_widget.setStorageMode(QgsFileWidget.StorageMode.GetDirectory)
+        self.download_dir_widget.setFilePath(str(download_root()))
+        self.download_dir_widget.fileChanged.connect(self._on_download_dir_changed)
+        layout.addWidget(self.download_dir_widget)
+
         # move all controls to the top of the tab
         layout.addStretch()
 
         return widget
+
+
+    def _on_download_dir_changed(self, path: str) -> None:
+        """Remember the download folder (empty resets to the default)
+        """
+        QgsSettings().setValue(SETTINGS_DOWNLOAD_DIR_KEY, path.strip())
+        if self.selected_stac_item is not None:
+            self._on_stac_item_selected()
 
 
     def _toggle_token_visibility(self):
@@ -691,6 +1065,7 @@ class BiomassDockWidget(QgsDockWidget):
 
         self.auth_manager.save_offline_token(token)
         self.lbl_auth_status.setText("<b style='color: #2e7d32;'>✓ Token saved.</b>")
+        self._update_load_button()
 
 
     def _clear_token(self):
@@ -700,7 +1075,7 @@ class BiomassDockWidget(QgsDockWidget):
         self.auth_manager.clear_token()
         self.edit_token.clear()
         self.lbl_auth_status.setText("<b style='color: gray;'>✓ Token cleared.</b>")
-        return
+        self._update_load_button()
 
 
     def _test_auth(self):
@@ -735,12 +1110,46 @@ class BiomassDockWidget(QgsDockWidget):
         finally:
             QApplication.restoreOverrideCursor()
             self.btn_test_auth.setEnabled(True)
+            self._update_load_button()
+
+
+    def _refresh_access_token(self) -> None:
+        """Refresh the MAAP access token shortly before it expires (timer slot)
+        """
+        if not self.auth_manager.get_offline_token():
+            return
+        try:
+            self.auth_manager.get_access_token(min_validity_s=TOKEN_REFRESH_MARGIN_S)
+        except Exception as err:
+            # network hiccup or revoked token: retry on next tick
+            logger.warning(f"MAAP access token refresh failed: {err}")
+
+
+    def cleanup(self) -> None:
+        """Release canvas overlays and stop a running download (plugin unload)
+        """
+        if self.download_task is not None:
+            # the dock is going away: do not call back into it
+            self.download_task.on_finished = None
+            self.download_task.cancel()
+            self.download_task = None
+        self.clear_canvas_overlays()
+
+
+    def clear_canvas_overlays(self) -> None:
+        """Remove footprint outlines from the map canvas
+        (on close, and on plugin unload, where no close event is sent)
+        """
+        for band in (self.footprint_rubber_band, self.results_rubber_band):
+            if band:
+                band.reset()
+                self.iface.mapCanvas().scene().removeItem(band)
+        self.footprint_rubber_band = None
+        self.results_rubber_band = None
 
 
     def closeEvent(self, event) -> None:
         """Clean up map canvas decorations when panel is closed
         """
-        if self.footprint_rubber_band:
-            self.footprint_rubber_band.reset()
-            self.footprint_rubber_band = None
+        self.clear_canvas_overlays()
         super().closeEvent(event)

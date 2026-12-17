@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 import urllib.error
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -215,3 +216,63 @@ class TestMAAPSTACClient:
         client = MAAPSTACClient()
         with pytest.raises(urllib.error.HTTPError):
             client.search()
+
+
+DATA_DIR = Path(__file__).parent / "data"
+
+
+def _load_item(name: str) -> STACItem:
+    feature = json.loads((DATA_DIR / name).read_text(encoding="utf-8"))
+    return STACItem.from_geojson_feature(feature)
+
+
+class TestRealL2AItems:
+    """Asset helpers against real MAAP L2A items saved from the live catalog."""
+
+    def test_l2a_items_are_geocoded(self) -> None:
+        assert _load_item("l2a_fh_item.json").is_geocoded
+        assert _load_item("l2a_gn_item.json").is_geocoded
+
+    def test_fh_raster_assets_primary_first(self) -> None:
+        item = _load_item("l2a_fh_item.json")
+        keys = [asset.name for asset in item.raster_assets()]
+        assert keys == ["enclosure_i_fh_tiff", "enclosure_i_quality_tiff"]
+
+    def test_gn_raster_assets(self) -> None:
+        item = _load_item("l2a_gn_item.json")
+        assert [asset.name for asset in item.raster_assets()] == ["enclosure_tiff"]
+
+    def test_raster_assets_carry_size_title_and_href(self) -> None:
+        fh = _load_item("l2a_fh_item.json").raster_assets()[0]
+        assert fh.file_size == 1182980
+        assert fh.title.endswith("_i_fh.tiff")
+        assert fh.href.startswith("https://catalog.maap.eo.esa.int/data/biomass-pdgs-01/BiomassLevel2a/")
+        assert "/measurement/" in fh.href
+
+    def test_raster_assets_exclude_quicklooks_and_metadata(self) -> None:
+        item = _load_item("l2a_fh_item.json")
+        names = {asset.name for asset in item.raster_assets()}
+        assert not names & {"quicklook_jpg", "thumbnail", "enclosure_fh_ql_png", "enclosure_xml", "enclosure_nc", "product"}
+
+
+class TestGeocoding:
+    """is_geocoded per collection."""
+
+    @pytest.mark.parametrize(
+        ("collection", "expected"),
+        [
+            ("BiomassLevel1a", False),
+            ("BiomassLevel1b", False),
+            ("BiomassLevel1c", False),
+            ("BiomassLevel2a", True),
+            ("BiomassLevel2b", True),
+        ],
+    )
+    def test_only_l2_is_geocoded(
+            self, sample_stac_feature: dict[str, Any], collection: str, expected: bool) -> None:
+        item = STACItem.from_geojson_feature({**sample_stac_feature, "collection": collection})
+        assert item.is_geocoded is expected
+
+    def test_raster_assets_empty_without_tiffs(self, sample_stac_feature: dict[str, Any]) -> None:
+        feature = {**sample_stac_feature, "assets": {"quicklook_jpg": sample_stac_feature["assets"]["quicklook_jpg"]}}
+        assert STACItem.from_geojson_feature(feature).raster_assets() == []
