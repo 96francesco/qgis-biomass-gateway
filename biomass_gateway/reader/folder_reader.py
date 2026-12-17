@@ -37,7 +37,7 @@ def _parse_product_level(product_type: str, folder_name: str) -> ProductLevel:
         return ProductLevel.L1B
     if "_1M" in target:
         return ProductLevel.L1M
-    if "L1C" in target:
+    if "L1C" in target or re.search(r"(?:^|[\s_])STA(?:_|\s|$)", target):
         return ProductLevel.L1C
     if "L2A" in target:
         return ProductLevel.L2A
@@ -117,6 +117,24 @@ def _extract_lut_grid_shape(lut_path: Path) -> tuple[int, int] | None:
         pass
 
 
+# Folders holding annotation XML and LUT, in search order. L1A/L1B use
+# annotation/; L1C (stack) splits into annotation_coregistered/ (the image's
+# geometry, next to the LUT) and annotation_primary/ (the stack's primary).
+ANNOTATION_DIRS = ("annotation", "annotation_coregistered", "annotation_primary", ".")
+
+
+def _find_first(path: Path, patterns: tuple[str, ...]) -> Path | None:
+    """Return the first file matching a pattern, trying patterns in order and,
+    for each, the annotation folders in ANNOTATION_DIRS order.
+    """
+    for pattern in patterns:
+        for sub in ANNOTATION_DIRS:
+            matches = sorted((path / sub).glob(pattern))
+            if matches:
+                return matches[0]
+    return None
+
+
 def read_biomass_product(folder_path: Path | str) -> BiomassProduct:
     """Parse a Biomass product folder and its annotation metadata.
 
@@ -130,17 +148,9 @@ def read_biomass_product(folder_path: Path | str) -> BiomassProduct:
 
     product_id = path.name
 
-    # locate annotation XML metadata file
-    annotation_files = list(path.glob("annotation/*_annot.xml")) or list(path.glob("*_annot.xml"))
-    annotation_file = annotation_files[0] if annotation_files else None
-
-    # locate NetCDF LUT file
-    lut_files = (
-        list(path.glob("annotation/*_lut.nc"))
-        or list(path.glob("*_lut.nc"))
-        or list(path.glob("annotation/*.nc"))
-    )
-    lut_file = lut_files[0] if lut_files else None
+    # locate annotation XML metadata file and NetCDF LUT
+    annotation_file = _find_first(path, ("*_annot.xml",))
+    lut_file = _find_first(path, ("*_lut.nc", "*.nc"))
     lut_grid_shape = _extract_lut_grid_shape(lut_file) if lut_file else None
 
     name_meta = _extract_name_metadata(product_id)
