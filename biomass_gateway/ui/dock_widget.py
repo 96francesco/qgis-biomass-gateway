@@ -824,6 +824,7 @@ class BiomassDockWidget(QgsDockWidget):
                 f"Downloading <b>{task.item_id}</b><br>"
                 f"{_format_size(progress.bytes_done)} of {_format_size(progress.bytes_total)}"
                 f" — file {min(progress.files_done + 1, progress.files_total)} of {progress.files_total}"
+                + (f"<br><i>{progress.status}</i>" if progress.status else "")
             )
 
 
