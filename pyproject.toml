@@ -1,6 +1,9 @@
 [project]
 name = "qgis-biomass-gateway"
 version = "0.1.0"
+authors = [
+  { name = "Francesco Pasanisi", email = "francesco.pasanisi96@gmail.com" },
+]
 description = "Biomass Gateway QGIS Plugin for ESA BIOMASS satellite products discovery and processing"
 readme = "README.md"
 requires-python = ">=3.12"
