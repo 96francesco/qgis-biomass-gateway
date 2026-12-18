@@ -12,6 +12,7 @@ from .algorithms.mosaic_algorithm import MosaicBiomassAlgorithm
 from .algorithms.rfi_algorithm import RfiMitigationAlgorithm
 from .algorithms.warp_algorithm import WarpBiomassAlgorithm
 from .algorithms.decomposition_algorithm import PolarimetricDecompositionAlgorithm
+from .algorithms.validate_algorithm import Gamma0StabilityAlgorithm, ValidateProductAlgorithm
 
 
 class BiomassProcessingProvider(QgsProcessingProvider):
@@ -26,6 +27,8 @@ class BiomassProcessingProvider(QgsProcessingProvider):
         self.addAlgorithm(MosaicBiomassAlgorithm())
         self.addAlgorithm(RfiMitigationAlgorithm())
         self.addAlgorithm(PolarimetricDecompositionAlgorithm())
+        self.addAlgorithm(ValidateProductAlgorithm())
+        self.addAlgorithm(Gamma0StabilityAlgorithm())
         # contributors can register their algorithms here:
         # self.addAlgorithm(YourAlgorithm())
 
