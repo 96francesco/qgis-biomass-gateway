@@ -28,7 +28,7 @@ Still work in progress, but here the functionalities implemented so far are list
 ### Installation for users
 Hopefully soon the plugin will be available in the QGIS Plugin official repository. For the time being, users can follow
 the steps below to install it manually.
-1. Download the latest `biomass_gateway.zip` from the [**Releases**](https://github.com/fran-pasa/qgis-biomass-gateway/releases) page.
+1. Download the latest `biomass_gateway.zip` from the [**Releases**](https://github.com/96francesco/qgis-biomass-gateway/releases) page.
 2. In QGIS, navigate to the menu: **Plugins** > **Manage and Install Plugins...**
 3. Select the **Install from ZIP** tab on the left sidebar.
 4. Browse to the downloaded `.zip` file and click **Install Plugin**.
