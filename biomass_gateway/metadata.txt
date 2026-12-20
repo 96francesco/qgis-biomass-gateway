@@ -1,6 +1,6 @@
 [general]
 name=Biomass Gateway
-qgisMinimumVersion=3.28
+qgisMinimumVersion=3.34
 qgisMaximumVersion=3.99
 description=Discover and process ESA BIOMASS mission satellite data in QGIS.
 about=The BIOMASS Gateway plugin brings ESA BIOMASS SAR products into QGIS.
