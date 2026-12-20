@@ -48,6 +48,29 @@ class TestRangeBinStats:
         assert np.isnan(res.bins[1].mean_db)
         assert res.flatness_db == pytest.approx(1.0)
 
+    def test_sparse_bins_are_excluded_from_flatness(self) -> None:
+        # Three bins of 10 columns: full bins at -10 and -10.2 dB, the last has only 1 valid pixel at -13 dB
+        # (e.g. where the AOI edge clips the swath). With the default 50% rule it is reported but not used.
+        img = np.hstack([np.full((4, 10), -10.0), np.full((4, 10), -10.2), np.full((4, 10), np.nan)])
+        img[0, 25] = -13.0
+        res = range_bin_stats(img, n_bins=3)
+        assert [b.n for b in res.bins] == [40, 40, 1]
+        assert [b.used for b in res.bins] == [True, True, False]
+        assert res.n_bins_used == 2
+        assert res.flatness_db == pytest.approx(0.2)
+        assert res.bins[2].mean_db == pytest.approx(-13.0)  # still reported
+
+    def test_min_bin_fraction_zero_uses_all_non_empty_bins(self) -> None:
+        img = np.hstack([np.full((4, 10), -10.0), np.full((4, 10), np.nan)])
+        img[0, 15] = -13.0
+        res = range_bin_stats(img, n_bins=2, min_bin_fraction=0.0)
+        assert res.n_bins_used == 2
+        assert res.flatness_db == pytest.approx(3.0)
+
+    def test_min_bin_fraction_out_of_range_raises(self) -> None:
+        with pytest.raises(ValidationError):
+            range_bin_stats(np.zeros((2, 4)), n_bins=2, min_bin_fraction=1.5)
+
     def test_too_many_bins_raises(self) -> None:
         with pytest.raises(ValidationError):
             range_bin_stats(np.zeros((2, 3)), n_bins=4)
@@ -62,6 +85,6 @@ def test_write_range_bins_csv(tmp_path) -> None:
     out = tmp_path / "bins.csv"
     write_range_bins_csv(out, {"HH": range_bin_stats(img, n_bins=2)})
     lines = out.read_text().splitlines()
-    assert lines[0] == "band,col_start,col_end,n,mean_db,std_db"
-    assert lines[1].startswith("HH,0,2,4,-10.0")
+    assert lines[0] == "band,col_start,col_end,n,used,mean_db,std_db"
+    assert lines[1].startswith("HH,0,2,4,1,-10.0")
     assert len(lines) == 3

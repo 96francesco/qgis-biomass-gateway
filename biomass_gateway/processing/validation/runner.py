@@ -207,6 +207,7 @@ def run_gamma_stability(
     *,
     n_bins: int = 20,
     csv_path: Path | str | None = None,
+    min_bin_fraction: float = 0.5,
     progress: Progress = _noop,
 ) -> dict[str, RangeStability]:
     """Per-band gamma0 (dB) statistics in range bins. ``aoi_wkt`` must be in ``raster_crs_wkt`` of the source."""
@@ -220,7 +221,7 @@ def run_gamma_stability(
     for i, name in enumerate(names, start=1):
         progress(0.1 + 0.8 * (i - 1) / len(names), f"Range statistics for {name}...")
         data, nodata, _grid = raster_io.read_band(gamma0_source, i)
-        results[name] = range_bin_stats(data, n_bins, mask=mask, nodata=nodata)
+        results[name] = range_bin_stats(data, n_bins, mask=mask, nodata=nodata, min_bin_fraction=min_bin_fraction)
     if csv_path:
         write_range_bins_csv(csv_path, results)
     progress(1.0, "Gamma0 stability report complete.")
@@ -228,7 +229,11 @@ def run_gamma_stability(
 
 
 def format_gamma_summary(results: dict[str, RangeStability]) -> str:
-    lines = [f"{'band':>8} {'mean [dB]':>10} {'flatness [dB]':>14} {'std of bin means [dB]':>22}"]
+    lines = [f"{'band':>8} {'mean [dB]':>10} {'flatness [dB]':>14} {'std of bin means [dB]':>22} {'bins used':>10}"]
     for name, res in results.items():
-        lines.append(f"{name:>8} {res.mean_db:>10.2f} {res.flatness_db:>14.2f} {res.bin_mean_std_db:>22.2f}")
+        used = f"{res.n_bins_used}/{len(res.bins)}"
+        lines.append(
+            f"{name:>8} {res.mean_db:>10.2f} {res.flatness_db:>14.2f} {res.bin_mean_std_db:>22.2f} {used:>10}"
+        )
+    lines.append("(flatness and std use only bins with enough pixels; the CSV lists all bins)")
     return "\n".join(lines)

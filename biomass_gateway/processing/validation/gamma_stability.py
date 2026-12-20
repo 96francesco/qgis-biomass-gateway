@@ -10,7 +10,7 @@ the spread (std) is computed on the dB values.
 from __future__ import annotations
 
 import csv
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +28,8 @@ class RangeBin:
     n: int
     mean_db: float
     std_db: float
+    used: bool = True
+    """Whether the bin counts towards flatness (False if empty or below the minimum pixel share)."""
 
 
 @dataclass(frozen=True)
@@ -36,9 +38,10 @@ class RangeStability:
     mean_db: float
     """Mean gamma0 over all valid pixels (linear-power average, in dB)."""
     flatness_db: float
-    """Max minus min of the non-empty bin means."""
+    """Max minus min of the means of the used bins."""
     bin_mean_std_db: float
-    """Standard deviation of the non-empty bin means."""
+    """Standard deviation of the means of the used bins."""
+    n_bins_used: int = 0
 
 
 def _power_mean_db(values_db: np.ndarray) -> float:
@@ -51,8 +54,16 @@ def range_bin_stats(
     *,
     mask: np.ndarray | None = None,
     nodata: float | None = None,
+    min_bin_fraction: float = 0.5,
 ) -> RangeStability:
-    """Compute gamma0 statistics in ``n_bins`` equal-width column (range) bins."""
+    """Compute gamma0 statistics in ``n_bins`` equal-width column (range) bins.
+
+    Flatness uses only bins holding at least ``min_bin_fraction`` of the median pixel count of the
+    non-empty bins, so sparsely filled bins (e.g. where the AOI edge clips the swath) don't dominate it.
+    All bins are still reported.
+    """
+    if not 0.0 <= min_bin_fraction <= 1.0:
+        raise ValidationError(f"Minimum bin fraction must be between 0 and 1, got {min_bin_fraction}")
     img = np.asarray(gamma0_db, dtype=np.float64)
     if img.ndim != 2:
         raise ValidationError(f"Expected a 2-D image, got shape {img.shape}")
@@ -78,14 +89,17 @@ def range_bin_stats(
         if vals.size:
             bins.append(RangeBin(int(c0), int(c1), int(vals.size), _power_mean_db(vals), float(np.std(vals))))
         else:
-            bins.append(RangeBin(int(c0), int(c1), 0, float("nan"), float("nan")))
+            bins.append(RangeBin(int(c0), int(c1), 0, float("nan"), float("nan"), used=False))
 
-    means = np.array([b.mean_db for b in bins if b.n > 0])
+    min_n = max(1.0, min_bin_fraction * float(np.median([b.n for b in bins if b.n > 0])))
+    bins = [replace(b, used=b.n >= min_n) for b in bins]
+    means = np.array([b.mean_db for b in bins if b.used])
     return RangeStability(
         bins=bins,
         mean_db=_power_mean_db(img[valid]),
         flatness_db=float(means.max() - means.min()),
         bin_mean_std_db=float(np.std(means)),
+        n_bins_used=int(means.size),
     )
 
 
@@ -93,7 +107,7 @@ def write_range_bins_csv(path: Path | str, results: dict[str, RangeStability]) -
     """Write one row per (band, range bin)."""
     with Path(path).open("w", newline="") as f:
         writer = csv.writer(f)
-        writer.writerow(["band", "col_start", "col_end", "n", "mean_db", "std_db"])
+        writer.writerow(["band", "col_start", "col_end", "n", "used", "mean_db", "std_db"])
         for band, res in results.items():
             for b in res.bins:
-                writer.writerow([band, b.col_start, b.col_end, b.n, repr(b.mean_db), repr(b.std_db)])
+                writer.writerow([band, b.col_start, b.col_end, b.n, int(b.used), repr(b.mean_db), repr(b.std_db)])

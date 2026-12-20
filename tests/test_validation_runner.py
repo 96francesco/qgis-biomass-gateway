@@ -98,12 +98,14 @@ def test_gamma_stability_per_band(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(raster_io, "read_band", lambda s, b=1: (bands[b], None, GRID))
     monkeypatch.setattr(raster_io, "aoi_mask_for_raster", lambda s, wkt: np.ones((4, 6), bool))
     out = tmp_path / "bins.csv"
-    res = runner.run_gamma_stability("g0.tif", "POLYGON((...))", n_bins=2, csv_path=out)
+    res = runner.run_gamma_stability("g0.tif", "POLYGON((...))", n_bins=2, csv_path=out, min_bin_fraction=0.5)
     assert list(res) == ["HH", "HV"]
     assert res["HH"].flatness_db == pytest.approx(0.0)
     assert res["HV"].flatness_db == pytest.approx(1.0)
     assert len(out.read_text().splitlines()) == 5
-    assert "HV" in runner.format_gamma_summary(res)
+    summary = runner.format_gamma_summary(res)
+    assert "HV" in summary
+    assert "2/2" in summary  # bins used / bins
 
 
 def test_algorithm_metadata() -> None:

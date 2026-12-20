@@ -292,6 +292,7 @@ class Gamma0StabilityAlgorithm(QgsProcessingAlgorithm):
     INPUT = "INPUT"
     AOI = "AOI"
     N_BINS = "N_BINS"
+    MIN_BIN_FRACTION = "MIN_BIN_FRACTION"
     OUTPUT_CSV = "OUTPUT_CSV"
 
     def createInstance(self):
@@ -318,7 +319,9 @@ class Gamma0StabilityAlgorithm(QgsProcessingAlgorithm):
             "map) is mapped into radar geometry through the raster's GCPs.\n\n"
             "Reports, per polarisation, the mean and standard deviation of gamma0 in each range bin (means averaged "
             "in linear power), plus the flatness: the maximum minus the minimum of the bin means. Values of about "
-            "0.5 dB or less indicate a stable calibration."
+            "0.5 dB or less indicate a stable calibration.\n\n"
+            "Bins holding fewer pixels than the minimum share of the median bin (default 50%), typically where the "
+            "AOI edge only clips the swath, are listed in the CSV but left out of the flatness."
         )
 
     def initAlgorithm(self, config=None):
@@ -336,6 +339,16 @@ class Gamma0StabilityAlgorithm(QgsProcessingAlgorithm):
             )
         )
         self.addParameter(
+            QgsProcessingParameterNumber(
+                self.MIN_BIN_FRACTION,
+                "Minimum pixels per bin, as % of the median bin (sparser bins are left out of the flatness)",
+                type=QgsProcessingParameterNumber.Double,
+                defaultValue=50.0,
+                minValue=0.0,
+                maxValue=100.0,
+            )
+        )
+        self.addParameter(
             QgsProcessingParameterFileDestination(self.OUTPUT_CSV, "Range bin statistics", fileFilter="CSV files (*.csv)")
         )
 
@@ -346,6 +359,7 @@ class Gamma0StabilityAlgorithm(QgsProcessingAlgorithm):
         source = layer.source()
         csv_path = self.parameterAsFileOutput(parameters, self.OUTPUT_CSV, context)
         n_bins = self.parameterAsInt(parameters, self.N_BINS, context)
+        min_bin_fraction = self.parameterAsDouble(parameters, self.MIN_BIN_FRACTION, context) / 100.0
 
         try:
             aoi_wkt = None
@@ -354,7 +368,14 @@ class Gamma0StabilityAlgorithm(QgsProcessingAlgorithm):
                 if not crs.isValid():
                     raise QgsProcessingException("The gamma0 raster has no CRS or GCP CRS to map the AOI into.")
                 aoi_wkt = _aoi_wkt(self, parameters, self.AOI, context, crs)
-            results = run_gamma_stability(source, aoi_wkt, n_bins=n_bins, csv_path=csv_path, progress=_progress(feedback))
+            results = run_gamma_stability(
+                source,
+                aoi_wkt,
+                n_bins=n_bins,
+                csv_path=csv_path,
+                min_bin_fraction=min_bin_fraction,
+                progress=_progress(feedback),
+            )
         except ValidationError as err:
             raise QgsProcessingException(f"Gamma0 stability report failed: {err}") from err
 
