@@ -167,23 +167,76 @@ def test_format_summary_lists_overall_and_bins() -> None:
 
 
 class TestQualitySweep:
-    def test_metrics_per_threshold(self) -> None:
-        from biomass_gateway.processing.validation.metrics import quality_sweep
-
-        reference = np.array([20.0, 20.0, 20.0, 20.0])
-        product = np.array([21.0, 23.0, 30.0, 40.0])
-        quality = np.array([5.0, 15.0, 40.0, 90.0])
-        rows = quality_sweep(product, reference, quality, thresholds=[10.0, 20.0, 50.0, 100.0])
-        assert [t for t, _ in rows] == [10.0, 20.0, 50.0, 100.0]
-        assert rows[0][1] is None  # only 1 pair below 10: too few for metrics
-        assert rows[1][1].n == 2 and rows[1][1].bias == pytest.approx(2.0)
-        assert rows[2][1].n == 3
-        assert rows[3][1].n == 4 and rows[3][1].bias == pytest.approx(8.5)
-
     def test_format_quality_sweep(self) -> None:
-        from biomass_gateway.processing.validation.metrics import format_quality_sweep, quality_sweep
+        from biomass_gateway.processing.validation.metrics import format_quality_sweep
 
-        rows = quality_sweep(np.array([21.0, 23.0]), np.array([20.0, 20.0]), np.array([5.0, 15.0]), [10.0, 20.0])
-        text = format_quality_sweep(rows, total=2)
+        m = compute_metrics(np.array([21.0, 23.0]), np.array([20.0, 20.0]))
+        text = format_quality_sweep([(10.0, None), (20.0, m)], total=2)
         assert "quality <" in text
         assert "too few pairs" in text
+
+
+class TestBlockAverage:
+    def test_means_valid_cells_per_block(self) -> None:
+        from biomass_gateway.processing.validation.metrics import block_average
+
+        a = np.array(
+            [
+                [1.0, 3.0, 10.0, 20.0],
+                [5.0, 7.0, 30.0, 99.0],
+            ]
+        )
+        mask = np.array([[True, True, True, True], [True, True, True, False]])
+        (avg,), keep, count = block_average([a], mask, block=2)
+        assert keep.tolist() == [[True, True]]
+        assert count.tolist() == [[4, 3]]
+        np.testing.assert_allclose(avg, [[4.0, 20.0]])  # 99 is masked out
+
+    def test_drops_blocks_below_min_valid_fraction(self) -> None:
+        from biomass_gateway.processing.validation.metrics import block_average
+
+        a = np.ones((2, 4))
+        mask = np.array([[True, True, True, False], [False, False, False, False]])
+        (avg,), keep, _ = block_average([a], mask, block=2, min_valid_fraction=0.5)
+        assert keep.tolist() == [[True, False]]  # second block has 1 of 4 valid
+        assert np.isnan(avg[0, 1])
+
+    def test_pads_partial_edge_blocks(self) -> None:
+        from biomass_gateway.processing.validation.metrics import block_average
+
+        a = np.arange(15, dtype=float).reshape(3, 5)
+        mask = np.ones((3, 5), dtype=bool)
+        (avg,), keep, count = block_average([a], mask, block=2, min_valid_fraction=0.5)
+        assert avg.shape == (2, 3)
+        # Edge blocks: right column has 2 of 4 cells (kept), bottom row has 2 of 4 (kept), corner 1 of 4 (dropped).
+        assert count.tolist() == [[4, 4, 2], [2, 2, 1]]
+        assert keep.tolist() == [[True, True, True], [True, True, False]]
+        assert avg[0, 2] == pytest.approx((4 + 9) / 2)
+        assert avg[1, 0] == pytest.approx((10 + 11) / 2)
+
+    def test_block_one_is_identity(self) -> None:
+        from biomass_gateway.processing.validation.metrics import block_average
+
+        a = np.array([[1.0, np.nan], [3.0, 4.0]])
+        mask = np.array([[True, False], [True, True]])
+        (avg,), keep, _ = block_average([a], mask, block=1)
+        assert keep.tolist() == mask.tolist()
+        assert avg[keep].tolist() == [1.0, 3.0, 4.0]
+
+    def test_averages_several_arrays_with_one_mask(self) -> None:
+        from biomass_gateway.processing.validation.metrics import block_average
+
+        p = np.array([[10.0, 20.0]])
+        r = np.array([[12.0, 22.0]])
+        (pa, ra), keep, _ = block_average([p, r], np.ones((1, 2), bool), block=2)
+        assert (pa[0, 0], ra[0, 0]) == pytest.approx((15.0, 17.0))
+
+    def test_invalid_arguments_raise(self) -> None:
+        from biomass_gateway.processing.validation.metrics import block_average
+
+        with pytest.raises(ValidationError):
+            block_average([np.ones((2, 2))], np.ones((2, 2), bool), block=0)
+        with pytest.raises(ValidationError):
+            block_average([np.ones((2, 2))], np.ones((2, 2), bool), block=2, min_valid_fraction=1.5)
+        with pytest.raises(ValidationError):
+            block_average([np.ones((2, 3))], np.ones((2, 2), bool), block=2)

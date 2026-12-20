@@ -73,6 +73,8 @@ class ValidateProductAlgorithm(QgsProcessingAlgorithm):
     BIN_WIDTH = "BIN_WIDTH"
     UNIT = "UNIT"
     QUALITY_SWEEP = "QUALITY_SWEEP"
+    BLOCK_SIZE = "BLOCK_SIZE"
+    MIN_VALID_FRACTION = "MIN_VALID_FRACTION"
     OUTPUT_DIFF = "OUTPUT_DIFF"
     OUTPUT_CSV = "OUTPUT_CSV"
     OUTPUT_SUMMARY = "OUTPUT_SUMMARY"
@@ -104,6 +106,11 @@ class ValidateProductAlgorithm(QgsProcessingAlgorithm):
             "each product cell). Cells are dropped when either value is nodata, the reference is below the minimum "
             "reference value, the cell is outside the area of interest, or the quality value is at or above the "
             "maximum quality (lower is better for the L2A FH quality layer).\n\n"
+            "Block size > 1 averages product and reference over N×N product cells after filtering and before "
+            "comparing. L2A forest height is posted on a ~93 m (3 arc-second) grid but defined at 4 ha (~200 m), "
+            "so neighbouring cells are correlated; a block size of 2 (~185 m, ~3.4 ha) brings n closer to the number "
+            "of independent cells and averages out random error in both rasters. A block is kept only if enough of "
+            "its cells passed the filters (minimum valid share, default 50%).\n\n"
             "With a quality raster, a sensitivity table repeats the statistics for several maximum-quality "
             "thresholds (default 10, 20, 50, 100), to show how much the quality layer explains the error.\n\n"
             "Reports n, bias (product − reference), RMSE, relative RMSE, MAE, R² (squared Pearson), the regression slope "
@@ -159,6 +166,18 @@ class ValidateProductAlgorithm(QgsProcessingAlgorithm):
                 type=QgsProcessingParameterNumber.Double, defaultValue=30.0, minValue=0.0,
             )
         )
+        self.addParameter(
+            QgsProcessingParameterNumber(
+                self.BLOCK_SIZE, "Block size: average N×N product cells before comparing (1 = off)",
+                type=QgsProcessingParameterNumber.Integer, defaultValue=1, minValue=1,
+            )
+        )
+        min_valid = QgsProcessingParameterNumber(
+            self.MIN_VALID_FRACTION, "Minimum share of valid cells per block (%)",
+            type=QgsProcessingParameterNumber.Double, defaultValue=50.0, minValue=0.0, maxValue=100.0,
+        )
+        min_valid.setFlags(min_valid.flags() | QgsProcessingParameterDefinition.FlagAdvanced)
+        self.addParameter(min_valid)
         bin_width = QgsProcessingParameterNumber(
             self.BIN_WIDTH, "Reference bin width", type=QgsProcessingParameterNumber.Double, defaultValue=10.0,
             minValue=0.000001,
@@ -211,6 +230,8 @@ class ValidateProductAlgorithm(QgsProcessingAlgorithm):
             reference_band=self.parameterAsInt(parameters, self.REFERENCE_BAND, context) or 1,
             unit=self.parameterAsString(parameters, self.UNIT, context) or "",
             quality_sweep=_parse_thresholds(self.parameterAsString(parameters, self.QUALITY_SWEEP, context)),
+            block_size=self.parameterAsInt(parameters, self.BLOCK_SIZE, context) or 1,
+            min_valid_fraction=self.parameterAsDouble(parameters, self.MIN_VALID_FRACTION, context) / 100.0,
         )
         aoi_wkt = _aoi_wkt(self, parameters, self.AOI, context, product.crs())
 

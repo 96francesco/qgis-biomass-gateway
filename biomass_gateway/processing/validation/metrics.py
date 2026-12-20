@@ -21,10 +21,10 @@ __all__ = [
     "ValidationError",
     "ValidationMetrics",
     "binned_stats",
+    "block_average",
     "compute_metrics",
     "format_quality_sweep",
     "format_summary",
-    "quality_sweep",
     "valid_pair_mask",
     "write_pairs_csv",
 ]
@@ -231,26 +231,43 @@ def format_summary(metrics: ValidationMetrics, bins: list[BinStats], unit: str =
     return "\n".join(lines)
 
 
-def quality_sweep(
-    product: np.ndarray,
-    reference: np.ndarray,
-    quality: np.ndarray,
-    thresholds,
-    tolerance: float = 0.30,
-) -> list[tuple[float, ValidationMetrics | None]]:
-    """Metrics for each maximum-quality threshold (keep pairs with quality < threshold).
+def block_average(
+    arrays,
+    mask: np.ndarray,
+    block: int,
+    min_valid_fraction: float = 0.5,
+) -> tuple[list[np.ndarray], np.ndarray, np.ndarray]:
+    """Average each array over non-overlapping ``block`` x ``block`` windows, using only cells where ``mask`` is True.
 
-    Inputs are already-paired, otherwise-filtered values (no quality cut applied yet).
-    A threshold leaving fewer than 2 pairs gives None.
+    Partial windows at the right and bottom edges are padded with invalid cells. A window is kept when at
+    least ``min_valid_fraction`` of its ``block**2`` cells (and at least one) are valid; dropped windows are NaN.
+    Returns (averaged arrays, keep mask, valid-cell count per window), all of shape ceil(H/block) x ceil(W/block).
     """
-    p = np.asarray(product, dtype=np.float64).ravel()
-    r = np.asarray(reference, dtype=np.float64).ravel()
-    q = np.asarray(quality, dtype=np.float64).ravel()
-    rows: list[tuple[float, ValidationMetrics | None]] = []
-    for t in thresholds:
-        sel = q < t
-        rows.append((float(t), compute_metrics(p[sel], r[sel], tolerance) if sel.sum() >= 2 else None))
-    return rows
+    if not isinstance(block, (int, np.integer)) or block < 1:
+        raise ValidationError(f"Block size must be a positive integer, got {block}")
+    if not 0.0 <= min_valid_fraction <= 1.0:
+        raise ValidationError(f"Minimum valid fraction must be between 0 and 1, got {min_valid_fraction}")
+    mask = np.asarray(mask, dtype=bool)
+    arrays = [np.asarray(a, dtype=np.float64) for a in arrays]
+    for a in arrays:
+        if a.shape != mask.shape:
+            raise ValidationError(f"Shape of array {a.shape} does not match mask {mask.shape}")
+
+    h, w = mask.shape
+    bh, bw = -(-h // block), -(-w // block)
+    pad = ((0, bh * block - h), (0, bw * block - w))
+
+    def window_sum(x: np.ndarray) -> np.ndarray:
+        return np.pad(x, pad).reshape(bh, block, bw, block).sum(axis=(1, 3))
+
+    count = window_sum(mask.astype(np.int64))
+    keep = count >= max(1.0, min_valid_fraction * block * block - 1e-9)
+    averaged = []
+    for a in arrays:
+        total = window_sum(np.where(mask, a, 0.0))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            averaged.append(np.where(keep, total / count, np.nan))
+    return averaged, keep, count
 
 
 def format_quality_sweep(rows: list[tuple[float, ValidationMetrics | None]], total: int, unit: str = "m") -> str:

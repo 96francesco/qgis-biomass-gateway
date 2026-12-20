@@ -18,10 +18,10 @@ from .metrics import (
     BinStats,
     ValidationMetrics,
     binned_stats,
+    block_average,
     compute_metrics,
     format_quality_sweep,
     format_summary,
-    quality_sweep,
     valid_pair_mask,
     write_pairs_csv,
 )
@@ -31,6 +31,15 @@ Progress = Callable[[float, str], None]
 
 def _noop(_fraction: float, _message: str) -> None:
     pass
+
+
+def _same_data(a: np.ndarray, a_nodata: float | None, b: np.ndarray, b_nodata: float | None) -> bool:
+    """True if both rasters hold the same values, with nodata (either convention) treated as NaN."""
+    if a.shape != b.shape:
+        return False
+    a = np.where(a == a_nodata, np.nan, a) if a_nodata is not None else a
+    b = np.where(b == b_nodata, np.nan, b) if b_nodata is not None else b
+    return bool(np.array_equal(a, b, equal_nan=True))
 
 
 @dataclass(frozen=True)
@@ -49,6 +58,11 @@ class ValidationConfig:
     unit: str = "m"
     quality_sweep: tuple[float, ...] = (10.0, 20.0, 50.0, 100.0)
     """Maximum-quality thresholds for the sensitivity table (only used with a quality raster)."""
+    block_size: int = 1
+    """Average product and reference over block_size x block_size product cells before comparing (1 = off).
+    For the ~93 m L2A FH grid, 2 gives ~185 m (~3.4 ha) cells, close to the 4 ha product definition."""
+    min_valid_fraction: float = 0.5
+    """With block_size > 1: keep a block only if at least this share of its cells passed the filters."""
 
 
 @dataclass(frozen=True)
@@ -78,6 +92,8 @@ def run_validation(
     ``aoi_wkt`` must be in the product CRS.
     """
     config = config or ValidationConfig()
+    if not isinstance(config.block_size, int) or config.block_size < 1:
+        raise ValidationError(f"Block size must be a positive integer, got {config.block_size}")
     if config.resampling not in raster_io.RESAMPLING_METHODS:
         raise ValidationError(
             f"Unknown resampling '{config.resampling}', expected one of {list(raster_io.RESAMPLING_METHODS)}"
@@ -99,6 +115,11 @@ def run_validation(
         quality = q if qgrid == grid else raster_io.warp_to_grid(quality_source, grid, "near", config.quality_band)
         if qgrid != grid:
             quality_nodata = None  # warp output marks nodata as NaN
+        if _same_data(product, product_nodata, quality, quality_nodata):
+            raise ValidationError(
+                "The product and quality rasters contain identical data. Check that you selected the right layers "
+                "(e.g. a forest height mosaic or clip built from the quality files by mistake)."
+            )
 
     aoi = None
     if aoi_wkt:
@@ -106,53 +127,67 @@ def run_validation(
         aoi = raster_io.rasterize_wkt(aoi_wkt, grid)
 
     progress(0.65, "Filtering cells and computing statistics...")
-    mask = valid_pair_mask(
-        product,
-        reference,
+    filters = dict(
         product_nodata=product_nodata,
         quality=quality,
         quality_nodata=quality_nodata,
-        max_quality=config.max_quality if quality is not None else None,
         min_reference=config.min_reference,
         aoi_mask=aoi,
     )
-    n_valid = int(mask.sum())
+    out_grid = grid.coarsen(config.block_size)
+
+    def paired(cell_mask: np.ndarray):
+        """Product, reference, quality (or None) and kept mask on out_grid, for cells passing cell_mask."""
+        arrays = [product, reference] if quality is None else [product, reference, quality]
+        if config.block_size == 1:
+            values, keep = arrays, cell_mask
+        else:
+            values, keep, _ = block_average(arrays, cell_mask, config.block_size, config.min_valid_fraction)
+        selected = [a[keep] for a in values]
+        return selected[0], selected[1], selected[2] if quality is not None else None, keep
+
+    mask = valid_pair_mask(
+        product, reference, max_quality=config.max_quality if quality is not None else None, **filters
+    )
+    p, r, q, keep = paired(mask)
+    n_valid = int(p.size)
     if n_valid < 2:
         raise ValidationError(
             f"Only {n_valid} valid cell pair(s) after filtering. Check that the rasters overlap and relax "
-            "the minimum reference value or quality threshold."
+            "the minimum reference value, quality threshold or minimum valid fraction."
         )
-    p, r = product[mask], reference[mask]
     metrics = compute_metrics(p, r, tolerance=config.tolerance)
     bins = binned_stats(p, r, bin_width=config.bin_width)
     summary = format_summary(metrics, bins, unit=config.unit)
+    if config.block_size > 1:
+        b = config.block_size
+        summary = (
+            f"Block averaging        : {b}×{b} product cells (blocks with at least "
+            f"{config.min_valid_fraction:.0%} valid cells)\n" + summary
+        )
 
     sweep: list[tuple[float, ValidationMetrics | None]] = []
     if quality is not None and config.quality_sweep:
         progress(0.7, "Computing quality threshold sensitivity...")
-        # Same filters as above except the quality cut (quality nodata is still dropped).
-        base = valid_pair_mask(
-            product,
-            reference,
-            product_nodata=product_nodata,
-            quality=quality,
-            quality_nodata=quality_nodata,
-            max_quality=None,
-            min_reference=config.min_reference,
-            aoi_mask=aoi,
-        )
-        sweep = quality_sweep(product[base], reference[base], quality[base], config.quality_sweep, config.tolerance)
-        summary += "\n\n" + format_quality_sweep(sweep, total=int(base.sum()), unit=config.unit)
+        # Same filters as above except the quality cut (quality nodata is still dropped). The cut is applied
+        # per cell, before any block averaging.
+        base = valid_pair_mask(product, reference, max_quality=None, **filters)
+        total = int(paired(base)[0].size)
+        for t in config.quality_sweep:
+            sp, sr, _sq, _ = paired(base & (np.where(np.isfinite(quality), quality, np.inf) < t))
+            sweep.append((float(t), compute_metrics(sp, sr, config.tolerance) if sp.size >= 2 else None))
+        summary += "\n\n" + format_quality_sweep(sweep, total=total, unit=config.unit)
 
     if diff_path:
         progress(0.75, "Writing difference raster...")
-        diff = np.where(mask, product - reference, np.nan)
-        raster_io.write_raster(diff_path, diff, grid, description=f"product - reference [{config.unit}]")
+        diff = np.full(keep.shape, np.nan)
+        diff[keep] = p - r
+        raster_io.write_raster(diff_path, diff, out_grid, description=f"product - reference [{config.unit}]")
     if csv_path:
         progress(0.85, "Writing paired values CSV...")
-        rows, cols = np.nonzero(mask)
-        x, y = raster_io.cell_centres(grid.geotransform, rows, cols)
-        write_pairs_csv(csv_path, x=x, y=y, product=p, reference=r, quality=quality[mask] if quality is not None else None)
+        rows, cols = np.nonzero(keep)
+        x, y = raster_io.cell_centres(out_grid.geotransform, rows, cols)
+        write_pairs_csv(csv_path, x=x, y=y, product=p, reference=r, quality=q)
     if summary_path:
         Path(summary_path).write_text(summary + "\n")
     plot_written = False

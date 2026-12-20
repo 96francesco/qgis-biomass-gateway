@@ -41,6 +41,18 @@ class Grid:
         y1 = y0 + dy * self.height
         return (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
 
+    def coarsen(self, block: int) -> Grid:
+        """Grid of ``block`` x ``block`` windows of this grid; partial edge windows count as cells."""
+        if block == 1:
+            return self
+        x0, dx, rx, y0, ry, dy = self.geotransform
+        return Grid(
+            (x0, dx * block, rx * block, y0, ry * block, dy * block),
+            width=-(-self.width // block),
+            height=-(-self.height // block),
+            wkt=self.wkt,
+        )
+
 
 def cell_centres(geotransform, rows: np.ndarray, cols: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Map-coordinate centres of the given (row, col) cells."""
