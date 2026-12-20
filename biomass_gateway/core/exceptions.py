@@ -43,3 +43,6 @@ class RfiMitigationError(BiomassGatewayError):
 
 class DecompositionError(BiomassGatewayError):
     """Raised when polarimetric decomposition fails"""
+
+class ValidationError(BiomassGatewayError):
+    """Raised when validating a product against reference data fails."""
