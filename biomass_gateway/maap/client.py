@@ -15,8 +15,18 @@ from ..core.logger import get_logger
 
 logger = get_logger("stac_client")
 
-# base endpoint for ESA MAAP STAC Search
-MAAP_STAC_SEARCH_URL = "https://catalog.maap.eo.esa.int/catalogue/search"
+# base endpoints of the ESA MAAP STAC catalogue
+MAAP_CATALOGUE_URL = "https://catalog.maap.eo.esa.int/catalogue"
+MAAP_STAC_SEARCH_URL = f"{MAAP_CATALOGUE_URL}/search"
+
+# STAC properties used as search filters (their allowed values come from /queryables)
+PRODUCT_TYPE_PROPERTY = "product:type"
+CYCLE_PROPERTY = "eofeos:major_cycle_id"
+
+REQUEST_HEADERS = {
+    "Accept": "application/geo+json, application/json",
+    "User-Agent": "QGIS-Biomass-Gateway",
+}
 
 # define BIOMASS data collections
 BIOMASS_COLLECTIONS = (
@@ -161,6 +171,20 @@ class STACItem:
 
 
     @property
+    def cycle(self) -> str:
+        """Major cycle identifier (e.g. '4'), or '' if unknown
+        """
+        return str(self.properties.get(CYCLE_PROPERTY) or "")
+
+
+    @property
+    def frame(self) -> str:
+        """Orbit grid code (e.g. 'WRS-11-155'), or '' if unknown
+        """
+        return str(self.properties.get("grid:code") or "")
+
+
+    @property
     def quicklook_url(self) -> str | None:
         """Public browse JPEG overview URL, or None if unavailable."""
         asset = self.assets.get("quicklook_jpg") or self.assets.get("thumbnail")
@@ -249,6 +273,72 @@ def download_size(plan: list[DownloadFile]) -> tuple[int, bool]:
     return sum(size or 0 for size in sizes), all(size is not None for size in sizes)
 
 
+def build_search_params(
+        collections: tuple[str, ...] | list[str],
+        bbox: tuple[float, float, float, float] | list[float] | None = None,
+        datetime_range: str | None = None,
+        limit: int = 20,
+        start_record: int = 1,
+        product_type: str | None = None,
+        cycle: str | None = None,
+        frame: int | None = None,
+) -> dict[str, str | int]:
+    """Query parameters of a catalogue search; filters left as None (or frame 0) are omitted.
+
+    The MAAP catalogue takes the product type and frame as plain parameters (the frame as
+    a bare number: 155, not F155), but the cycle only as a CQL2 filter.
+    """
+    params: dict[str, str | int] = {
+        "collections": ",".join(collections),
+        "limit": limit,
+        "startRecord": start_record,
+    }
+
+    if bbox is not None and len(bbox) == 4:
+        params["bbox"] = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
+
+    if datetime_range:
+        params["datetime"] = datetime_range.strip()
+
+    if product_type:
+        params["productType"] = product_type
+
+    if frame:
+        params["frame"] = int(frame)
+
+    if cycle:
+        escaped = str(cycle).replace("'", "''")
+        params["filter"] = f"\"{CYCLE_PROPERTY}\"='{escaped}'"
+        params["filter-lang"] = "cql2-text"
+
+    return params
+
+
+def _sort_values(values: list[str]) -> list[str]:
+    """Numbers in numeric order (cycles '2' before '10'), then any text values
+    """
+    return sorted(values, key=lambda v: (0, int(v), "") if v.isdigit() else (1, 0, v))
+
+
+def parse_queryables(data: Any) -> dict[str, list[str]]:
+    """Allowed values of the filter properties from a /queryables response.
+
+    Returns {property: sorted values} for the product type and cycle; a property
+    without an enum (or a malformed response) gives an empty list.
+    """
+    properties = data.get("properties") if isinstance(data, dict) else None
+    if not isinstance(properties, dict):
+        properties = {}
+
+    result: dict[str, list[str]] = {}
+    for name in (PRODUCT_TYPE_PROPERTY, CYCLE_PROPERTY):
+        spec = properties.get(name)
+        enum = spec.get("enum") if isinstance(spec, dict) else None
+        values = [str(v) for v in enum if v is not None and str(v)] if isinstance(enum, list) else []
+        result[name] = _sort_values(list(dict.fromkeys(values)))
+    return result
+
+
 @dataclass(frozen=True)
 class STACSearchResult:
     """Encapsulate a paginated STAC search response
@@ -264,9 +354,33 @@ class MAAPSTACClient:
     """STAC client for querying ESA MAAP catalog
     """
 
-    def __init__(self, base_url: str = MAAP_STAC_SEARCH_URL, timeout: int = 20) -> None:
+    def __init__(
+            self,
+            base_url: str = MAAP_STAC_SEARCH_URL,
+            timeout: int = 20,
+            catalogue_url: str = MAAP_CATALOGUE_URL,
+    ) -> None:
         self.base_url = base_url
         self.timeout = timeout
+        self.catalogue_url = catalogue_url.rstrip("/")
+
+
+    def _get_json(self, url: str) -> Any:
+        """GET a URL and parse its JSON body
+        """
+        req = urllib.request.Request(url, headers=REQUEST_HEADERS, method="GET")
+        with urllib.request.urlopen(req, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+
+    def queryables(self, collection: str) -> dict[str, list[str]]:
+        """Allowed product types and cycles of a collection, from its /queryables endpoint.
+
+        Raises on network or JSON errors; the caller decides how to degrade.
+        """
+        quoted = urllib.parse.quote(collection, safe="")
+        data = self._get_json(f"{self.catalogue_url}/collections/{quoted}/queryables")
+        return parse_queryables(data)
 
 
     def search(
@@ -276,41 +390,29 @@ class MAAPSTACClient:
             datetime_range: str | None = None,
             limit: int = 20,
             start_record: int = 1,
+            product_type: str | None = None,
+            cycle: str | None = None,
+            frame: int | None = None,
     ) -> STACSearchResult:
         """Query the ESA MAAP STAC search endpoint.
+
+        product_type, cycle and frame are filtered by the catalogue, so the match
+        count and pagination reflect them.
         """
-        # build query parameters dict
-        params: dict[str, str | int] = {
-            "collections": ",".join(collections),
-            "limit": limit,
-            "startRecord": start_record,
-        }
-
-        if bbox is not None and len(bbox) == 4:
-            params["bbox"] = f"{bbox[0]},{bbox[1]},{bbox[2]},{bbox[3]}"
-
-        if datetime_range:
-            params["datetime"] = datetime_range.strip()
-
-        # encode URL query parameters
-        query_string = urllib.parse.urlencode(params)
-        full_url = f"{self.base_url}?{query_string}"
+        params = build_search_params(
+            collections,
+            bbox=bbox,
+            datetime_range=datetime_range,
+            limit=limit,
+            start_record=start_record,
+            product_type=product_type,
+            cycle=cycle,
+            frame=frame,
+        )
+        full_url = f"{self.base_url}?{urllib.parse.urlencode(params)}"
         logger.debug(f"Executing STAC query: {full_url}")
 
-        # create HTTP Request with standard headers
-        req = urllib.request.Request(
-            full_url,
-            headers={
-                "Accept": "application/geo+json, application/json",
-                "User-Agent": "QGIS-Biomass-Gateway",
-            },
-            method="GET",
-        )
-
-        # do network request and parse GeoJSON
-        with urllib.request.urlopen(req, timeout=self.timeout) as response:
-            payload_bytes = response.read()
-            data = json.loads(payload_bytes.decode("utf-8"))
+        data = self._get_json(full_url)
 
         # convert GeoJSON features into STACItem instances
         raw_features = data.get("features", [])

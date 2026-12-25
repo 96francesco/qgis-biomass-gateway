@@ -11,6 +11,7 @@ Provides three tabs:
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from qgis.core import (
@@ -23,7 +24,7 @@ from qgis.core import (
     QgsProject,
     QgsSettings,
 )
-from qgis.gui import QgsDockWidget, QgsFileWidget, QgsRubberBand
+from qgis.gui import QgsCollapsibleGroupBox, QgsDockWidget, QgsFileWidget, QgsRubberBand
 from qgis.PyQt.QtCore import QDate, Qt, QTimer
 from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
@@ -31,7 +32,6 @@ from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -39,6 +39,8 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -53,6 +55,8 @@ from ..core.models import BiomassProduct, WarpConfig, WarpMethod
 from ..maap.auth import AuthValidationResult, MAAPAuthManager
 from ..maap.client import (
     BIOMASS_COLLECTIONS,
+    CYCLE_PROPERTY,
+    PRODUCT_TYPE_PROPERTY,
     MAAPSTACClient,
     STACItem,
     STACSearchResult,
@@ -61,10 +65,32 @@ from ..maap.client import (
 from ..maap.downloader import missing_files
 from ..maap.streaming import stream_stac_asset
 from .download_task import ProductDownloadTask
+from .quicklook import QuicklookLabel
 from ..reader.folder_reader import is_biomass_folder, read_biomass_product
 from ..reader.loader import load_biomass_product
 
 logger = get_logger("ui.dock_widget")
+
+# /queryables is a small JSON: don't let an unreachable catalogue freeze QGIS for long
+QUERYABLES_TIMEOUT_S = 8
+# the quicklook sits beside the product details: BIOMASS browse images are tall strips
+QUICKLOOK_WIDTH = 90
+DETAILS_HEIGHT = 120
+RESULTS_MIN_HEIGHT = 130  # header plus about four rows
+RESULTS_MIN_ID_WIDTH = 120
+ROW_PADDING_PX = 8  # results rows: text height plus this, tighter than Qt's default
+
+# results table columns: header and the cell text for an item
+RESULT_COLUMNS: tuple[tuple[str, Callable[[STACItem], str]], ...] = (
+    ("Collection", lambda item: item.collection),
+    ("Product ID", lambda item: item.id),
+    ("Acquisition Start", lambda item: item.sensing_start),
+    ("Pols", lambda item: ", ".join(item.polarizations)),
+    ("Cycle", lambda item: item.cycle),
+    ("Frame", lambda item: item.frame),
+    ("Orbit", lambda item: str(item.orbit or "")),
+)
+ID_COLUMN = 1  # gets the width the other columns leave
 
 
 def _format_size(num_bytes: int | None) -> str:
@@ -119,6 +145,10 @@ class BiomassDockWidget(QgsDockWidget):
         self.next_start_record: int | None = None
         self.footprint_rubber_band: QgsRubberBand | None = None
         self.results_rubber_band: QgsRubberBand | None = None
+
+        # allowed product types and cycles per collection (successful lookups only)
+        self.queryables_client = MAAPSTACClient(timeout=QUERYABLES_TIMEOUT_S)
+        self.queryables_cache: dict[str, dict[str, list[str]]] = {}
 
         # running product download (kept referenced, or Python garbage-collects the task)
         self.download_task: ProductDownloadTask | None = None
@@ -335,16 +365,40 @@ class BiomassDockWidget(QgsDockWidget):
         layout = QVBoxLayout(widget)
 
         # search filters group
-        filters_box = QGroupBox("Search filters")
+        filters_box = QgsCollapsibleGroupBox("Search filters")
+        filters_box.setSaveCollapsedState(False)
         filters_layout = QVBoxLayout(filters_box)
 
         # collection selector
-        filters_layout.addWidget(QLabel("<b>Collection:</b>"))
+        collection_layout = QHBoxLayout()
+        collection_layout.addWidget(QLabel("<b>Collection:</b>"))
         self.cmb_collection = QComboBox()
         self.cmb_collection.addItem("All BIOMASS Collections", "ALL")
         for col in BIOMASS_COLLECTIONS:
             self.cmb_collection.addItem(col, col)
-        filters_layout.addWidget(self.cmb_collection)
+        self.cmb_collection.currentIndexChanged.connect(self._on_collection_changed)
+        collection_layout.addWidget(self.cmb_collection, 1)
+        filters_layout.addLayout(collection_layout)
+
+        # product type, cycle and frame (filtered by the catalogue)
+        product_layout = QHBoxLayout()
+        product_layout.addWidget(QLabel("Product type:"))
+        self.cmb_product_type = QComboBox()
+        product_layout.addWidget(self.cmb_product_type, 1)
+        filters_layout.addLayout(product_layout)
+
+        cycle_frame_layout = QHBoxLayout()
+        cycle_frame_layout.addWidget(QLabel("Cycle:"))
+        self.cmb_cycle = QComboBox()
+        cycle_frame_layout.addWidget(self.cmb_cycle, 1)
+        cycle_frame_layout.addWidget(QLabel("Frame:"))
+        self.spn_frame = QSpinBox()
+        self.spn_frame.setRange(0, 999)
+        self.spn_frame.setSpecialValueText("Any")
+        self.spn_frame.setToolTip("Orbit frame number, e.g. 155 for F155 (WRS-11-155). 'Any' = no frame filter.")
+        cycle_frame_layout.addWidget(self.spn_frame, 1)
+        filters_layout.addLayout(cycle_frame_layout)
+        self._on_collection_changed()
 
         # spatial extent filter
         filters_layout.addWidget(QLabel("<b>Spatial filter (Bounding box):</b>"))
@@ -387,9 +441,10 @@ class BiomassDockWidget(QgsDockWidget):
         self.btn_search = QPushButton("Search MAAP catalog")
         self.btn_search.setStyleSheet("font-weight: bold; padding: 6px;")
         self.btn_search.clicked.connect(self._on_search_clicked)
-        filters_layout.addWidget(self.btn_search)
 
         layout.addWidget(filters_box)
+        # outside the filters box, so it stays usable when the box is collapsed
+        layout.addWidget(self.btn_search)
 
         # results summary
         self.lbl_search_summary = QLabel("<i>No search executed yet.</i>")
@@ -406,27 +461,41 @@ class BiomassDockWidget(QgsDockWidget):
 
         # results table
         self.tbl_results = QTableWidget()
-        self.tbl_results.setColumnCount(5)
-        self.tbl_results.setHorizontalHeaderLabels([
-            "Collection",
-            "Product ID",
-            "Acquisition Start",
-            "Pols",
-            "Orbit",
-        ])
+        self.tbl_results.setColumnCount(len(RESULT_COLUMNS))
+        self.tbl_results.setHorizontalHeaderLabels([header for header, _ in RESULT_COLUMNS])
         self.tbl_results.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tbl_results.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.tbl_results.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.tbl_results.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        # every column can be dragged; the ID column starts with the width the others leave
+        self.tbl_results.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.tbl_results.itemSelectionChanged.connect(self._on_stac_item_selected)
-        layout.addWidget(self.tbl_results)
+        self.tbl_results.verticalHeader().setVisible(False)
+        self.tbl_results.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + ROW_PADDING_PX)
+        self.tbl_results.setMinimumHeight(RESULTS_MIN_HEIGHT)
 
-        # product details
-        layout.addWidget(QLabel("<b>Selected product details:</b>"))
+        # product details, with the public browse image beside them
+        details_widget = QWidget()
+        details_layout = QVBoxLayout(details_widget)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.addWidget(QLabel("<b>Selected product details:</b>"))
+        details_row = QHBoxLayout()
         self.txt_stac_details = QTextEdit()
         self.txt_stac_details.setReadOnly(True)
-        self.txt_stac_details.setMaximumHeight(110)
-        layout.addWidget(self.txt_stac_details)
+        self.txt_stac_details.setMinimumHeight(DETAILS_HEIGHT)
+        details_row.addWidget(self.txt_stac_details, 1)
+
+        self.lbl_quicklook = QuicklookLabel(QUICKLOOK_WIDTH, DETAILS_HEIGHT)
+        details_row.addWidget(self.lbl_quicklook)
+        details_layout.addLayout(details_row)
+
+        # draggable divider: the user decides how much room results and details get
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.tbl_results)
+        splitter.addWidget(details_widget)
+        splitter.setChildrenCollapsible(False)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        layout.addWidget(splitter, 1)
 
         # raster asset to load (e.g. forest height or quality layer)
         asset_layout = QHBoxLayout()
@@ -484,6 +553,37 @@ class BiomassDockWidget(QgsDockWidget):
         layout.addWidget(self.download_progress_widget)
 
         return widget
+
+    def _on_collection_changed(self, _index: int = -1) -> None:
+        """Fill the product type and cycle lists with the collection's allowed values
+        (disabled for 'All'; only 'Any' if the catalogue can't be reached)
+        """
+        collection = self.cmb_collection.currentData()
+        tooltip = ""
+        values: dict[str, list[str]] = {PRODUCT_TYPE_PROPERTY: [], CYCLE_PROPERTY: []}
+
+        if collection == "ALL":
+            tooltip = "Choose a single collection to filter by product type or cycle."
+        elif collection in self.queryables_cache:
+            values = self.queryables_cache[collection]
+        else:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                values = self.queryables_client.queryables(collection)
+                self.queryables_cache[collection] = values
+            except Exception as err:
+                logger.warning("Could not load the filter values of %s: %s", collection, err)
+                tooltip = f"Could not load the allowed values from the MAAP catalogue ({err})."
+            finally:
+                QApplication.restoreOverrideCursor()
+
+        for combo, prop in ((self.cmb_product_type, PRODUCT_TYPE_PROPERTY), (self.cmb_cycle, CYCLE_PROPERTY)):
+            combo.clear()
+            combo.addItem("Any", None)
+            for value in values.get(prop, []):
+                combo.addItem(value, value)
+            combo.setEnabled(collection != "ALL")
+            combo.setToolTip(tooltip if combo.count() == 1 else "")
 
     def _toggle_date_filter(self, enabled: bool) -> None:
         """Helper to enable or disable date edit pickers
@@ -582,6 +682,9 @@ class BiomassDockWidget(QgsDockWidget):
                 datetime_range=datetime_range,
                 limit=20,
                 start_record=start_record,
+                product_type=self.cmb_product_type.currentData(),
+                cycle=self.cmb_cycle.currentData(),
+                frame=self.spn_frame.value() or None,
             )
 
             self.search_results = list(result.items)
@@ -592,11 +695,9 @@ class BiomassDockWidget(QgsDockWidget):
             self.tbl_results.setRowCount(0)
             for row_idx, item in enumerate(self.search_results):
                 self.tbl_results.insertRow(row_idx)
-                self.tbl_results.setItem(row_idx, 0, QTableWidgetItem(item.collection))
-                self.tbl_results.setItem(row_idx, 1, QTableWidgetItem(item.id))
-                self.tbl_results.setItem(row_idx, 2, QTableWidgetItem(item.sensing_start))
-                self.tbl_results.setItem(row_idx, 3, QTableWidgetItem(", ".join(item.polarizations)))
-                self.tbl_results.setItem(row_idx, 4, QTableWidgetItem(str(item.orbit or "")))
+                for column, (_, cell_text) in enumerate(RESULT_COLUMNS):
+                    self.tbl_results.setItem(row_idx, column, QTableWidgetItem(cell_text(item)))
+            self._fit_result_columns()
 
             # update summary and pagination controls
             end_record = start_record + result.number_returned - 1
@@ -611,6 +712,7 @@ class BiomassDockWidget(QgsDockWidget):
             self.selected_stac_item = None
             self._fill_asset_combo(None)
             self.txt_stac_details.clear()
+            self.lbl_quicklook.reset()
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
 
@@ -629,6 +731,17 @@ class BiomassDockWidget(QgsDockWidget):
             QApplication.restoreOverrideCursor()
             self.btn_search.setEnabled(True)
 
+    def _fit_result_columns(self) -> None:
+        """Size the short columns to their contents and give the product ID the rest of the
+        table width (long IDs end with '…'); the user can then drag any column
+        """
+        table = self.tbl_results
+        for column in range(table.columnCount()):
+            if column != ID_COLUMN:
+                table.resizeColumnToContents(column)
+        others = sum(table.columnWidth(c) for c in range(table.columnCount()) if c != ID_COLUMN)
+        table.setColumnWidth(ID_COLUMN, max(table.viewport().width() - others, RESULTS_MIN_ID_WIDTH))
+
     def _on_stac_item_selected(self) -> None:
         """Helper to allow user to select a row in the results table
         """
@@ -637,6 +750,7 @@ class BiomassDockWidget(QgsDockWidget):
             self.selected_stac_item = None
             self._fill_asset_combo(None)
             self.txt_stac_details.clear()
+            self.lbl_quicklook.reset()
             if self.footprint_rubber_band:
                 self.footprint_rubber_band.reset()
             return
@@ -655,7 +769,8 @@ class BiomassDockWidget(QgsDockWidget):
         summary = [
             f"<b>Product ID:</b> {item.id}",
             f"<b>Collection:</b> {item.collection} | <b>Type:</b> {item.product_type}",
-            f"<b>Acquisition:</b> {item.sensing_start}",
+            f"<b>Acquisition:</b> {item.sensing_start} | <b>Cycle:</b> {item.cycle or 'N/A'}"
+            f" | <b>Frame:</b> {item.frame or 'N/A'}",
             f"<b>Polarisations:</b> {', '.join(item.polarizations)} | <b>Orbit:</b> {item.orbit or 'N/A'}",
         ]
         rasters = item.raster_assets()
@@ -676,6 +791,7 @@ class BiomassDockWidget(QgsDockWidget):
                 "(download + Warp tool for accurate georeferencing)</i>"
             )
         self.txt_stac_details.setHtml("<br>".join(summary))
+        self.lbl_quicklook.show_url(item.quicklook_url)
 
         # draw footprint on QGIS canvas
         self._draw_footprint(item.geometry)
@@ -1133,6 +1249,7 @@ class BiomassDockWidget(QgsDockWidget):
             self.download_task.on_finished = None
             self.download_task.cancel()
             self.download_task = None
+        self.lbl_quicklook.cancel()
         self.clear_canvas_overlays()
 
 
