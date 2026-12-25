@@ -22,6 +22,7 @@ def _create_synthetic_geotiff(
     height: int = 100,
     band_count: int = 4,
     nodata: float = -9999.0,
+    band_names: list[str] | None = None,
 ) -> Path:
     """Helper to create a synthetic multi-band georeferenced GeoTIFF for testing."""
     srs = osr.SpatialReference()
@@ -36,6 +37,8 @@ def _create_synthetic_geotiff(
         band = ds.GetRasterBand(b)
         band.Fill(10.0 * b)
         band.SetNoDataValue(nodata)
+        if band_names:
+            band.SetDescription(band_names[b - 1])
         band = None
 
     ds.BuildOverviews("AVERAGE", [2, 4])
@@ -134,3 +137,28 @@ def test_parameter_vrt_destination_clone():
     assert cloned.name() == "OUTPUT"
     assert cloned.defaultFileExtension() == "vrt"
     assert cloned.createFileFilter() == param.createFileFilter()
+
+
+def test_build_vrt_mosaic_inherits_source_band_names(tmp_path: Path):
+    """Without band_names, the VRT takes band descriptions from the first source."""
+    img1 = _create_synthetic_geotiff(tmp_path / "fh1.tif", band_count=1, band_names=["FH"])
+    img2 = _create_synthetic_geotiff(
+        tmp_path / "fh2.tif", origin_x=0.5, band_count=1, band_names=["FH"]
+    )
+    result = build_vrt_mosaic([img1, img2], tmp_path / "fh.vrt")
+
+    ds = gdal.Open(str(result))
+    assert ds.RasterCount == 1
+    assert ds.GetRasterBand(1).GetDescription() == "FH"
+    ds = None
+
+
+def test_build_vrt_mosaic_unnamed_single_band_not_labelled_hh(tmp_path: Path):
+    """A single-band mosaic of unnamed sources must not be labelled as a polarisation."""
+    img1 = _create_synthetic_geotiff(tmp_path / "a.tif", band_count=1)
+    img2 = _create_synthetic_geotiff(tmp_path / "b.tif", origin_x=0.5, band_count=1)
+    result = build_vrt_mosaic([img1, img2], tmp_path / "ab.vrt")
+
+    ds = gdal.Open(str(result))
+    assert ds.GetRasterBand(1).GetDescription() != "HH"
+    ds = None

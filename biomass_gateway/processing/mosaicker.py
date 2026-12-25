@@ -14,6 +14,17 @@ from ..core.logger import get_logger, log_qgis_info
 logger = get_logger("mosaicker")
 
 
+def _source_band_descriptions(raster_path: Path) -> list[str]:
+    """Return the band descriptions of a raster ('' for unnamed bands)."""
+    ds = gdal.Open(str(raster_path), gdal.GA_ReadOnly)
+    if ds is None:
+        return []
+    try:
+        return [ds.GetRasterBand(i).GetDescription() for i in range(1, ds.RasterCount + 1)]
+    finally:
+        ds = None
+
+
 def build_vrt_mosaic(
     raster_paths: list[Path | str],
     output_vrt_path: Path | str,
@@ -79,12 +90,13 @@ def build_vrt_mosaic(
         if vrt_ds is None:
             raise MosaicError(f"GDAL BuildVRT returned None for {output_vrt_path}")
 
-        # Preserve polarization names on each band
-        pols = band_names or ["HH", "HV", "VH", "VV"]
+        # Explicit names win; otherwise inherit each band's description from the
+        # first source, so non-polarimetric products (e.g. L2A FH) aren't mislabelled
+        names = band_names or _source_band_descriptions(resolved_paths[0])
         for i in range(1, vrt_ds.RasterCount + 1):
             band = vrt_ds.GetRasterBand(i)
-            if band and i <= len(pols):
-                band.SetDescription(pols[i - 1])
+            if band and i <= len(names) and names[i - 1]:
+                band.SetDescription(names[i - 1])
             # Explicitly release band proxy to prevent dangling C++ pointers upon dataset close
             band = None
 

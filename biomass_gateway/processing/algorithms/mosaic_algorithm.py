@@ -68,8 +68,8 @@ class MosaicBiomassAlgorithm(QgsProcessingAlgorithm):
         return (
             "Builds a multi-band GDAL Virtual Raster (VRT) mosaic from already-georeferenced "
             "BIOMASS raster layers or files.\n\n"
-            "Preserves all 4 radar polarization bands (HH, HV, VH, VV) "
-            "and correctly masks out rotated nodata borders so overlapping swaths "
+            "Keeps every band of the inputs with its name taken from the first "
+            "input (e.g. HH, HV, VH, VV for L1 products), and correctly masks out rotated nodata borders so overlapping swaths "
             "don't overwrite valid data."
         )
 

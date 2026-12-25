@@ -33,6 +33,25 @@ class TestSystemRamAndGdalCache:
         with patch("biomass_gateway.core.memory.os.sysconf", side_effect=OSError("unavailable")):
             assert get_system_ram() is None
 
+    def test_get_system_ram_windows_path(self) -> None:
+        """The Win32 branch must fill MEMORYSTATUSEX (needs a real ctypes _fields_)."""
+        import ctypes
+
+        def fake_global_memory_status_ex(stat_ref):
+            stat = stat_ref._obj
+            assert stat.dwLength == ctypes.sizeof(type(stat)) > 0
+            stat.ullTotalPhys = 16 * 1024**3
+            return 1
+
+        fake_windll = MagicMock()
+        fake_windll.kernel32.GlobalMemoryStatusEx.side_effect = fake_global_memory_status_ex
+        with (
+            patch("biomass_gateway.core.memory.os.sysconf_names", {}),
+            patch("biomass_gateway.core.memory.sys.platform", "win32"),
+            patch.object(ctypes, "windll", fake_windll, create=True),
+        ):
+            assert get_system_ram() == 16 * 1024**3
+
     def test_configure_gdal_cache_low_ram(self) -> None:
         four_gib = 4 * 1024 * 1024 * 1024
         with (

@@ -57,7 +57,7 @@ def get_system_ram() -> int | None:
         # for Windows we need to call Win32 GlobalMemoryStatusEx via ctypes
         if sys.platform == "win32":
             class _MemoryStatusEx(ctypes.Structure):
-                __fields_ = [
+                _fields_ = [
                     ("dwLength", ctypes.c_ulong),
                     ("dwMemoryLoad", ctypes.c_ulong),
                     ("ullTotalPhys", ctypes.c_ulonglong),
