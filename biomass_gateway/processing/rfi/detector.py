@@ -13,8 +13,6 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 from osgeo import gdal
-from scipy import fft as sfft
-from scipy.sparse.linalg import svds
 
 from ...core.exceptions import RfiMitigationError
 from ...core.logger import get_logger
@@ -91,6 +89,8 @@ def _block_filter(
 
     outlier: zero pixels above mean + outlier*std of |patch| before the SVD (None = off).
     """
+    from scipy.sparse.linalg import svds  # SciPy only needed when RFI runs
+
     n, R, C = slc.shape
     out = slc if in_place else slc.copy()
     mask = np.zeros((R, C), np.int8)
@@ -193,6 +193,8 @@ def lambda1_bsf(
             in_place=in_place,
         )
     elif domain == "freq":
+        from scipy import fft as sfft  # SciPy only needed when RFI runs
+
         bw = 1 / kw["ups2"]  # B / fs, normalized range bandwidth
         alpha = (1 + np.sqrt(6 * kw["bdr2"] - 2)) / 3  # Hamming coefficient, inverse of bdr2
         f = np.fft.fftshift(np.fft.fftfreq(C))

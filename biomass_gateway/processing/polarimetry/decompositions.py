@@ -10,9 +10,8 @@ from __future__ import annotations
 import numpy as np
 
 from pathlib import Path
-from typing import Callable
+from collections.abc import Callable
 from osgeo import gdal
-from scipy.ndimage import uniform_filter
 
 from ...core.exceptions import DecompositionError
 from ...core.logger import get_logger
@@ -131,6 +130,8 @@ def smooth_nan(arr: np.ndarray, window_size: tuple[int, int] | None) -> np.ndarr
     if window_size is None or (window_size[0] <= 1 and window_size[1] <= 1):
         # fast exit if smoothing is disabled (e.g. with a 1,1 window)
         return arr
+
+    from scipy.ndimage import uniform_filter  # SciPy only needed when smoothing
 
     # record where invalid/NoData pixels are located, otherwise uniform_filter will propagate even a single NaN
     nan_mask = np.isnan(arr)

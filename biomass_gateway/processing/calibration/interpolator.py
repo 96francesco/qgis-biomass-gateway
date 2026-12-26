@@ -3,7 +3,6 @@ Bilinear interpolation of radiometric LUT onto the SAR image grid.
 """
 
 import numpy as np
-from scipy.interpolate import RectBivariateSpline
 
 from ...core.exceptions import CalibrationError
 from ...core.models import LutData, SarImageGeometry
@@ -47,6 +46,8 @@ def interpolate_gamma_lut(
             f"SAR image range [{min_rg:.6e}, {max_rg:.6e}] s is not fully covered by "
             f"LUT range [{lut.range_axis[0]:.6e}, {lut.range_axis[-1]:.6e}] s."
         )
+
+    from scipy.interpolate import RectBivariateSpline  # SciPy only needed when calibrating
 
     spline = RectBivariateSpline(lut.azimuth_axis, lut.range_axis, lut.gamma_lut, kx=1, ky=1, s=0.0)
 
