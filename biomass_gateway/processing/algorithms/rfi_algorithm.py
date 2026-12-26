@@ -22,6 +22,7 @@ from qgis.core import (
 from ...core.exceptions import RfiMitigationError
 from ...reader.folder_reader import is_biomass_folder, read_biomass_product
 from ..rfi.detector import mitigate_rfi_slc
+from .layer_inputs import layer_file
 
 
 class RfiMitigationAlgorithm(QgsProcessingAlgorithm):
@@ -265,9 +266,9 @@ class RfiMitigationAlgorithm(QgsProcessingAlgorithm):
 
         # manual overrides have higher priority
         if amp_layer:
-            amp_path = Path(amp_layer.source()).resolve()
+            amp_path = layer_file(amp_layer)
         if pha_layer:
-            pha_path = Path(pha_layer.source()).resolve()
+            pha_path = layer_file(pha_layer)
         if annot_str:
             annot_path = Path(annot_str).resolve()
 

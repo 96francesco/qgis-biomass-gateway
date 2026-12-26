@@ -19,6 +19,7 @@ from qgis.core import (
 from ...core.models import WarpConfig, WarpMethod
 from ...georeferencing.warper import build_geolocation_vrt, get_default_cache_dir, warp_raster
 from ...reader.folder_reader import is_biomass_folder, read_biomass_product
+from .layer_inputs import layer_file
 
 
 class WarpBiomassAlgorithm(QgsProcessingAlgorithm):
@@ -163,7 +164,7 @@ class WarpBiomassAlgorithm(QgsProcessingAlgorithm):
 
         # Resolve input raster from selected QGIS layer or path string
         if layer and layer.isValid():
-            src_file = Path(layer.source().split("|")[0]).resolve()
+            src_file = layer_file(layer)
             feedback.pushInfo(f"Using input raster from QGIS layer: {layer.name()} ({src_file.name})")
             layer_bands = [layer.bandName(i) for i in range(1, layer.bandCount() + 1)]
             if any(layer_bands) and not all(b.startswith("Band ") for b in layer_bands):

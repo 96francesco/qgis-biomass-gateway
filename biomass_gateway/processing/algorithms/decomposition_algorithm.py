@@ -26,6 +26,7 @@ from ...core.models import (
 )
 from ...reader.folder_reader import is_biomass_folder, read_biomass_product
 from ..polarimetry.decompositions import run_polarimetric_decomposition
+from .layer_inputs import layer_file
 
 
 class PolarimetricDecompositionAlgorithm(QgsProcessingAlgorithm):
@@ -300,9 +301,9 @@ class PolarimetricDecompositionAlgorithm(QgsProcessingAlgorithm):
 
         # manual layer selections override folder discovery; strip any QGIS '|layername=' suffix
         if amp_layer:
-            amp_path = Path(amp_layer.source().split("|")[0]).resolve()
+            amp_path = layer_file(amp_layer)
         if pha_layer:
-            pha_path = Path(pha_layer.source().split("|")[0]).resolve()
+            pha_path = layer_file(pha_layer)
 
         if not amp_path or not amp_path.is_file():
             raise QgsProcessingException(
