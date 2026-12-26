@@ -14,15 +14,21 @@ products directly inside QGIS.
 
 ---
 ### Key Capabilities
-Still work in progress, but here the functionalities implemented so far are listed
-* **Local product inspection & display**: inspect BIOMASS products (L1A–L2B), parse XML annotations and NetCDF LUT metadata, and render amplitude rasters with automatic False-Color RGB (HH-HV-VV) or Grayscale contrast stretching.
-* **SAR georeferencing**: geocode slant-range products into map coordinates using NetCDF orbit LUT grids or GCP-based interpolation (TPS and Polynomial orders 1–3).
-* **ESA MAAP STAC discovery**: search remote BIOMASS collections by spatial extent (canvas bounds) and date range, preview footprints on the canvas, and authenticate via MAAP Keycloak.
-* **QGIS Processing Toolbox**:
-  * **Warp product**: georeference rasters or product folders.
-  * **Calibrate to Gamma0**: radiometrically calibrate L1 SAR amplitude products to $\gamma^0$ (dB).
-  * **Mosaic BIOMASS rasters**: build multi-band VRT mosaics with nodata masking across overlapping swaths and frames.
-  * **RFI mitigation**: mitigate radio frequency interference on L1A products via Lambda-1 and Block Subspace Filtering (BSF).
+The plugin is experimental and under active development. It currently offers:
+* **MAAP catalogue search**: find BIOMASS products by collection, product type, cycle, frame, map extent and date, with footprints on the canvas and quicklook previews.
+* **Streaming and download**: open MAAP rasters directly on the canvas, or download whole products in the background. Interrupted downloads can be resumed.
+* **Local product browser**: inspect product folders (L1A–L2B) and load them with automatic false-colour or greyscale styling. L1 products are georeferenced on loading.
+* **Processing Toolbox algorithms**:
+
+| Algorithm | What it does |
+|---|---|
+| Warp product | Georeferences a raster or product folder, using the NetCDF geolocation grid, thin-plate spline or polynomials (orders 1–3) |
+| Calibrate to Gamma0 (dB) | Calibrates L1A and L1B amplitude to gamma0 |
+| Mosaic BIOMASS rasters | Builds a VRT mosaic from georeferenced rasters |
+| RFI mitigation | Reduces radio frequency interference in L1A products |
+| Polarimetric decomposition (Pauli / HSV) | Creates colour composites from L1A and L1C products |
+| Validate BIOMASS product against reference raster | Reports bias, RMSE, R² and other statistics, with a difference raster and CSV |
+| Gamma0 stability report | Checks how flat gamma0 is across range over uniform forest |
 
 ---
 ### Installation for users
@@ -37,7 +43,49 @@ the steps below to install it manually.
 
 ---
 ### Usage
-Work in progress
+
+#### Requirements
+* QGIS 3.34 or newer (3.x).
+* SciPy. If it is missing, the plugin will not load. To install it:
+  * Windows: open the **OSGeo4W Shell** and run `python3 -m pip install scipy`
+  * Debian/Ubuntu: `sudo apt install python3-scipy`
+* Matplotlib (optional), for the validation scatter plot.
+* An ESA MAAP token, only for streaming and downloading.
+
+#### 1. Set your MAAP token
+1. Sign in to ESA MAAP and [generate a token](https://portal.maap.eo.esa.int/ini/services/auth/token/90dToken.php). It lasts 90 days.
+2. In the plugin panel, open **Settings**, paste the token and click **Save token**.
+3. Click **Test authentication** to check it.
+
+The token is stored unencrypted in your QGIS settings. Use **Clear token** to remove it.
+
+#### 2. Search and open products
+1. Open the **MAAP search** tab and choose a collection. The product type and cycle filters need a single collection.
+2. Optionally set a frame, a date range or **Use canvas extent**, then click **Search MAAP catalog**.
+3. Select a result to see its details, footprint and quicklook.
+4. Choose a raster and click **Load to canvas** to stream it, or click **Download** to save the whole product.
+
+Streamed L1 products are placed only approximately. For accurate positioning, download the product and load it from the **Local Product Browser**, or use **Warp product**.
+
+Downloads go to a `BIOMASS` folder in your home directory. You can change this in **Settings**.
+
+#### 3. Open a local product
+1. In the **Local Product Browser** tab, select the product folder (`BIO_S1_...`).
+2. Check the product details and choose a resampling method.
+3. Click **Load layer on canvas**.
+
+#### 4. Process the data
+The algorithms are in the **Processing Toolbox**, under **BIOMASS Gateway**.
+
+**Calibrated gamma0 map**
+1. Run **Calibrate to Gamma0 (dB)** on an L1A or L1B product folder. The result is still in radar geometry.
+2. Run **Warp product** on the result, and select the original product folder too.
+3. Optionally, combine several warped rasters with **Mosaic BIOMASS rasters**.
+
+**Forest height validation**
+1. Load an L2A forest height raster and, if available, its quality raster.
+2. Load a reference canopy height raster.
+3. Run **Validate BIOMASS product against reference raster**. By default, it excludes reference heights below 10 m and, if you add the quality raster, cells with a quality value of 20 or more.
 
 
 ---
