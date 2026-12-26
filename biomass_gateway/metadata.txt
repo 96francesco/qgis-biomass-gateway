@@ -7,7 +7,7 @@ about=Biomass Gateway brings ESA BIOMASS P-band SAR products into QGIS.
     Search the ESA MAAP catalogue, preview footprints and quicklooks, stream rasters to the canvas or download whole products, and open local product folders (L1A to L2B).
     Processing algorithms cover georeferencing, gamma0 calibration, mosaicking, RFI mitigation, Pauli and HSV polarimetric composites, and validation against reference rasters.
     Requirements: streaming and downloading need a free ESA MAAP token, which you paste in the Settings tab. Local products work without one.
-    Dependencies: NumPy and SciPy are required, Matplotlib is optional (validation scatter plot). If SciPy is missing on Windows, open the OSGeo4W Shell and run: python3 -m pip install scipy. On Debian or Ubuntu, run: sudo apt install python3-scipy.
+    Dependencies: NumPy is required. SciPy is needed only for gamma0 calibration, RFI mitigation and polarimetric smoothing; the standard Windows installers include it. If it is missing: on a minimal OSGeo4W install, open the OSGeo4W Shell and run python3 -m pip install scipy; on Debian or Ubuntu, run sudo apt install python3-scipy; on macOS, run /Applications/<your QGIS app>.app/Contents/MacOS/python -m pip install scipy (again after each QGIS update). Matplotlib is optional (validation scatter plot).
     This is an open-source community tool, not an official ESA product.
 version=0.3.0
 changelog=0.3.0
