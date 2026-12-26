@@ -58,6 +58,7 @@ def test_build_vrt_mosaic_insufficient_inputs(tmp_path: Path):
         build_vrt_mosaic([tmp_path / "single.tif"], vrt_out)
 
 
+@pytest.mark.gdal
 def test_build_vrt_mosaic_success(tmp_path: Path):
     """Verify building a 4-band VRT mosaic preserves bands, descriptions, and extent."""
     img1 = _create_synthetic_geotiff(tmp_path / "scene1.tif", origin_x=0.0)
@@ -92,6 +93,7 @@ def test_build_vrt_mosaic_success(tmp_path: Path):
     ds = None
 
 
+@pytest.mark.gdal
 def test_build_vrt_mosaic_progress_callback(tmp_path: Path):
     """Verify progress callback is invoked during VRT building."""
     img1 = _create_synthetic_geotiff(tmp_path / "scene1.tif", origin_x=0.0)
@@ -114,6 +116,7 @@ def test_build_vrt_mosaic_progress_callback(tmp_path: Path):
     assert calls[-1] == 1.0
 
 
+@pytest.mark.gdal
 def test_build_vrt_mosaic_overwrites_existing(tmp_path: Path):
     """Verify that build_vrt_mosaic safely overwrites a pre-existing VRT file."""
     img1 = _create_synthetic_geotiff(tmp_path / "scene1.tif", origin_x=0.0)
@@ -126,6 +129,7 @@ def test_build_vrt_mosaic_overwrites_existing(tmp_path: Path):
     assert "<VRTDataset" in vrt_out.read_text()
 
 
+@pytest.mark.qgis
 def test_parameter_vrt_destination_clone():
     """Verify ParameterVrtDestination preserves VRT file extensions when cloned in QGIS."""
     param = ParameterVrtDestination("OUTPUT", "Output VRT")
@@ -139,6 +143,7 @@ def test_parameter_vrt_destination_clone():
     assert cloned.createFileFilter() == param.createFileFilter()
 
 
+@pytest.mark.gdal
 def test_build_vrt_mosaic_inherits_source_band_names(tmp_path: Path):
     """Without band_names, the VRT takes band descriptions from the first source."""
     img1 = _create_synthetic_geotiff(tmp_path / "fh1.tif", band_count=1, band_names=["FH"])
@@ -153,6 +158,7 @@ def test_build_vrt_mosaic_inherits_source_band_names(tmp_path: Path):
     ds = None
 
 
+@pytest.mark.gdal
 def test_build_vrt_mosaic_unnamed_single_band_not_labelled_hh(tmp_path: Path):
     """A single-band mosaic of unnamed sources must not be labelled as a polarisation."""
     img1 = _create_synthetic_geotiff(tmp_path / "a.tif", band_count=1)

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import numpy as np
 from osgeo import gdal, osr
@@ -168,26 +167,7 @@ class TestLambda1BsEngine:
         assert (np.abs(out) ** 2).mean() < (np.abs(S) ** 2).mean()
 
 
-def _gdal_reads_numpy() -> bool:
-    """True if GDAL's Python bindings can exchange arrays with this NumPy.
-
-    False when osgeo is mocked (no GDAL installed), or when system GDAL bindings were
-    built against another NumPy major version (e.g. Ubuntu GDAL with NumPy 2 in a venv).
-    """
-    try:
-        from osgeo import gdal_array  # noqa: F401
-    except Exception:
-        return False
-    return not isinstance(gdal, MagicMock)
-
-
-requires_gdal_numpy = pytest.mark.skipif(
-    not _gdal_reads_numpy(),
-    reason="needs GDAL Python bindings built for the installed NumPy (osgeo.gdal_array)",
-)
-
-
-@requires_gdal_numpy
+@pytest.mark.gdal_numpy
 class TestMitigateRfiSlcDriver:
     """Tests for end-to-end GeoTIFF I/O and metadata preservation."""
 

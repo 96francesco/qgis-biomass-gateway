@@ -113,6 +113,44 @@ if "osgeo" not in sys.modules:
         sys.modules["osgeo.osr"] = osr_mock
 
 
+# ---------------------------------------------------------------------------
+# Markers for tests that need the real libraries (skipped where they are mocked, e.g. CI)
+# ---------------------------------------------------------------------------
+def _real(module_name: str) -> bool:
+    return not isinstance(sys.modules.get(module_name), MagicMock)
+
+
+def _gdal_reads_numpy() -> bool:
+    """GDAL bindings that can exchange arrays with the installed NumPy (fails e.g. for
+    Ubuntu's GDAL, built for NumPy 1, seen from a venv with NumPy 2)."""
+    if not _real("osgeo"):
+        return False
+    try:
+        from osgeo import gdal_array  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+AVAILABLE = {
+    "gdal": (_real("osgeo"), "needs the GDAL Python bindings (osgeo)"),
+    "gdal_numpy": (_gdal_reads_numpy(), "needs GDAL Python bindings built for the installed NumPy (osgeo.gdal_array)"),
+    "qgis": (_real("qgis"), "needs a real QGIS Python environment"),
+}
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    for name, (_, reason) in AVAILABLE.items():
+        config.addinivalue_line("markers", f"{name}: {reason}")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    for item in items:
+        for name, (available, reason) in AVAILABLE.items():
+            if not available and item.get_closest_marker(name):
+                item.add_marker(pytest.mark.skip(reason=reason))
+
+
 @pytest.fixture(autouse=True)
 def clean_qgs_settings():
     """Reset QgsSettings store before each test."""
