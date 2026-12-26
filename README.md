@@ -46,9 +46,10 @@ the steps below to install it manually.
 
 #### Requirements
 * QGIS 3.34 or newer (3.x).
-* SciPy. If it is missing, the plugin will not load. To install it:
-  * Windows: open the **OSGeo4W Shell** and run `python3 -m pip install scipy`
+* SciPy, only for gamma0 calibration, RFI mitigation and polarimetric smoothing. The standard Windows installers already include it. If it is missing:
+  * Windows (minimal OSGeo4W install): open the **OSGeo4W Shell** and run `python3 -m pip install scipy`
   * Debian/Ubuntu: `sudo apt install python3-scipy`
+  * macOS: run `/Applications/<your QGIS app>.app/Contents/MacOS/python -m pip install scipy`, and repeat it after each QGIS update
 * Matplotlib (optional), for the validation scatter plot.
 * An ESA MAAP token, only for streaming and downloading.
 
