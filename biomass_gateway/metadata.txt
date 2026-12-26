@@ -3,13 +3,25 @@ name=Biomass Gateway
 qgisMinimumVersion=3.34
 qgisMaximumVersion=3.99
 description=Discover and process ESA BIOMASS mission satellite data in QGIS.
-about=The BIOMASS Gateway plugin brings ESA BIOMASS SAR products into QGIS.
-version=0.1.0
+about=Biomass Gateway brings ESA BIOMASS P-band SAR products into QGIS.
+    Search the ESA MAAP catalogue, preview footprints and quicklooks, stream rasters to the canvas or download whole products, and open local product folders (L1A to L2B).
+    Processing algorithms cover georeferencing, gamma0 calibration, mosaicking, RFI mitigation, Pauli and HSV polarimetric composites, and validation against reference rasters.
+    Requirements: streaming and downloading need a free ESA MAAP token, which you paste in the Settings tab. Local products work without one.
+    Dependencies: NumPy and SciPy are required, Matplotlib is optional (validation scatter plot). If SciPy is missing on Windows, open the OSGeo4W Shell and run: python3 -m pip install scipy. On Debian or Ubuntu, run: sudo apt install python3-scipy.
+    This is an open-source community tool, not an official ESA product.
+version=0.3.0
+changelog=0.3.0
+    - Stream MAAP rasters to the canvas, or download products in the background
+    - Filter the search by product type, cycle and frame, with quicklook previews
+    - New validation algorithms: product against reference raster, and gamma0 stability
+    - Mosaics keep the band names of their inputs
 author=Francesco Pasanisi
 email=francesco.pasanisi96@gmail.com
+homepage=https://github.com/96francesco/qgis-biomass-gateway
 repository=https://github.com/96francesco/qgis-biomass-gateway
 tracker=https://github.com/96francesco/qgis-biomass-gateway/issues
 tags=biomass,esa,sar,radar,maap,biopal,earth observation
+category=Raster
 experimental=True
 deprecated=False
 hasProcessingProvider=True
