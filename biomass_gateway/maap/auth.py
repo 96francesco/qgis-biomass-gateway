@@ -83,15 +83,14 @@ def _decode_jwt_claims(jwt_token: str) -> dict:
     return {}
 
 # Keycloak OAuth2 Token endpoint for exchanging offline tokens
-MAAP_TOKEN_URL = (
-    "https://iam.maap.eo.esa.int/realms/esa-maap/protocol/openid-connect/token"
-)
+MAAP_TOKEN_URL = "https://iam.maap.eo.esa.int/realms/esa-maap/protocol/openid-connect/token"  # nosec B105
 
-# Standard ESA MAAP public client credentials for offline token exchange
+# Public client credentials, published by ESA for every MAAP user (not a private secret):
+# https://portal.maap.eo.esa.int/ini/kb/books/enhanced-data-access/page/using-the-long-lasting-token-to-access-and-download-data
 MAAP_CLIENT_ID = "offline-token"
-MAAP_CLIENT_SECRET = "p1eL7uonXs6MDxtGbgKdPVRAmnGxHpVE"
+MAAP_CLIENT_SECRET = "p1eL7uonXs6MDxtGbgKdPVRAmnGxHpVE"  # nosec B105  # pragma: allowlist secret
 
-SETTINGS_TOKEN_KEY = "biomass_gateway/maap_offline_token"
+SETTINGS_TOKEN_KEY = "biomass_gateway/maap_offline_token"  # nosec B105
 
 
 @dataclass(frozen=True)
